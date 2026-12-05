@@ -1,0 +1,243 @@
+import AppKit
+import ApolloMixerKit
+import SwiftUI
+
+enum Theme {
+    static let panel = Color(white: 0.16)
+    static let strip = Color(white: 0.21)
+    static let well = Color(white: 0.11)
+    static let label = Color(white: 0.62)
+    static let text = Color(white: 0.92)
+    static let accent = Color(red: 0.98, green: 0.72, blue: 0.24)
+    static let danger = Color(red: 0.92, green: 0.30, blue: 0.26)
+    static let solo = Color(red: 0.98, green: 0.84, blue: 0.25)
+    static let power = Color(red: 0.35, green: 0.78, blue: 0.95)
+}
+
+/// Не даёт ручке слать больше ~25 команд в секунду. Последнее значение уходит всегда.
+@MainActor
+final class SendThrottle {
+    private var last = Date.distantPast
+    private let interval: TimeInterval
+
+    init(hz: Double = 25) { interval = 1 / hz }
+
+    func allow() -> Bool {
+        let now = Date()
+        guard now.timeIntervalSince(last) >= interval else { return false }
+        last = now
+        return true
+    }
+
+    func reset() { last = .distantPast }
+}
+
+struct ChipToggle: View {
+    let title: String
+    let isOn: Bool
+    var tint: Color = Theme.accent
+    var enabled = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 20)
+                .foregroundStyle(isOn ? Color.black : Theme.text)
+                .background(RoundedRectangle(cornerRadius: 4).fill(isOn ? tint : Theme.well))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+    }
+}
+
+/// Поворотная ручка: значение 0…1, вертикальное перетаскивание, двойной клик — `resetValue`.
+struct Knob: View {
+    let value: Double
+    var size: CGFloat = 44
+    var tint: Color = Theme.accent
+    var bipolar = false
+    var resetValue: Double?
+    /// Начало и конец жеста: для параметров плагина это SetTouch true/false.
+    var onBegin: (() -> Void)?
+    var onEnd: (() -> Void)?
+    let onChange: (Double) -> Void
+
+    @State private var dragStart: Double?
+    @State private var local: Double?
+    @State private var throttle = SendThrottle()
+
+    private var shown: Double { local ?? value }
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Theme.well)
+            Circle()
+                .trim(from: 0, to: 0.75)
+                .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(135))
+                .padding(3)
+            arc
+                .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(135))
+                .padding(3)
+            Capsule()
+                .fill(Theme.text)
+                .frame(width: 2, height: size * 0.3)
+                .offset(y: -size * 0.18)
+                .rotationEffect(.degrees(-135 + 270 * shown))
+        }
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    let start = dragStart ?? value
+                    if dragStart == nil {
+                        dragStart = start
+                        onBegin?()
+                    }
+                    let fine = NSEvent.modifierFlags.contains(.option) ? 0.2 : 1.0
+                    let next = min(1, max(0, start - Double(drag.translation.height) / 200 * fine))
+                    local = next
+                    if throttle.allow() { onChange(next) }
+                }
+                .onEnded { _ in
+                    if let local { onChange(local) }
+                    if dragStart != nil { onEnd?() }
+                    dragStart = nil
+                    local = nil
+                    throttle.reset()
+                }
+        )
+        .onTapGesture(count: 2) {
+            if let resetValue { onChange(resetValue) }
+        }
+    }
+
+    private var arc: some Shape {
+        let total = 0.75
+        if bipolar {
+            let center = 0.5 * total
+            let point = shown * total
+            return Circle().trim(from: min(center, point), to: max(center, point))
+        }
+        return Circle().trim(from: 0, to: shown * total)
+    }
+}
+
+/// Вертикальный фейдер 0…1.
+struct VerticalFader: View {
+    let value: Double
+    var resetValue: Double?
+    let onChange: (Double) -> Void
+
+    @State private var local: Double?
+    @State private var dragStart: Double?
+    @State private var throttle = SendThrottle()
+
+    var body: some View {
+        GeometryReader { geo in
+            let travel = max(1, geo.size.height - 24)
+            let shown = local ?? value
+            ZStack(alignment: .top) {
+                Capsule()
+                    .fill(Theme.well)
+                    .frame(width: 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(LinearGradient(colors: [Color(white: 0.85), Color(white: 0.55)], startPoint: .top, endPoint: .bottom))
+                    .overlay(Rectangle().fill(Color.black.opacity(0.6)).frame(height: 1))
+                    .frame(width: 30, height: 24)
+                    .offset(y: (1 - shown) * travel)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    // Относительное перемещение, как в Console: клик не двигает фейдер, Option — точная подстройка.
+                    .onChanged { drag in
+                        let start = dragStart ?? value
+                        if dragStart == nil { dragStart = start }
+                        let fine = NSEvent.modifierFlags.contains(.option) ? 0.2 : 1.0
+                        let next = min(1, max(0, start - Double(drag.translation.height / travel) * fine))
+                        local = next
+                        if throttle.allow() { onChange(next) }
+                    }
+                    .onEnded { _ in
+                        if let local { onChange(local) }
+                        local = nil
+                        dragStart = nil
+                        throttle.reset()
+                    }
+            )
+            .onTapGesture(count: 2) {
+                if let resetValue { onChange(resetValue) }
+            }
+        }
+    }
+}
+
+/// Столбик метра: уровень, удерживаемый пик и Clip. Диапазон метров Engine: −77…0 dBFS.
+struct MeterBar: View {
+    @Environment(MixerState.self) private var mixer
+    let meterPath: String
+
+    var body: some View {
+        let meters = mixer.meters
+        let level = meters.level(meterPath + "/MeterLevel")
+        let peak = meters.level(meterPath + "/MeterPeakLevel")
+        let clip = meters.clip(meterPath + "/MeterClip")
+        VStack(spacing: 2) {
+            Rectangle()
+                .fill(clip ? Theme.danger : Theme.well)
+                .frame(height: 4)
+            GeometryReader { geo in
+                let h = geo.size.height
+                ZStack(alignment: .bottom) {
+                    Rectangle().fill(Theme.well)
+                    Rectangle()
+                        .fill(LinearGradient(
+                            stops: [
+                                .init(color: .green, location: 0),
+                                .init(color: .green, location: 0.7),
+                                .init(color: .yellow, location: 0.88),
+                                .init(color: .red, location: 1),
+                            ],
+                            startPoint: .bottom, endPoint: .top))
+                        .mask(alignment: .bottom) {
+                            Rectangle().frame(height: h * Self.fraction(level))
+                        }
+                    Rectangle()
+                        .fill(Color.white.opacity(0.85))
+                        .frame(height: 1)
+                        .offset(y: -h * Self.fraction(peak))
+                        .opacity(peak > -76 ? 1 : 0)
+                }
+            }
+        }
+        .frame(width: 6)
+    }
+
+    static func fraction(_ db: Double) -> Double {
+        min(1, max(0, (db + 77) / 77))
+    }
+}
+
+func formatDB(_ value: Double?) -> String {
+    guard let value else { return "—" }
+    if value <= -95.5 { return "−∞" }
+    return String(format: "%.1f", value).replacingOccurrences(of: "-", with: "−")
+}
+
+struct SectionLabel: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(Theme.label)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

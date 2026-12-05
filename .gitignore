@@ -1,0 +1,15 @@
+# Сборка SwiftPM и готовое приложение
+.build/
+build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+
+# Локальные заметки и инструменты
+/research/
+
+.DS_Store
+
+# Редакторы
+.vscode/
+.idea/
+*.swp

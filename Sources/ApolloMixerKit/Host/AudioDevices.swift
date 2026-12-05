@@ -1,0 +1,106 @@
+import CoreAudio
+import Foundation
+
+/// Аудиоустройство CoreAudio с тем, что нужно хосту: каналы, частота, буфер, задержки.
+public struct AudioDeviceInfo: Sendable, Equatable, Identifiable {
+    public let id: AudioObjectID
+    public let uid: String
+    public let name: String
+    public let inputChannels: [String]
+    public let outputChannels: [String]
+    public let sampleRate: Double
+    public let bufferFrames: Int
+    /// Задержка драйвера и safety offset, в сэмплах.
+    public let inputLatency: Int
+    public let outputLatency: Int
+
+    /// Драйвер Universal Audio (Thunderbolt или USB).
+    public var isApollo: Bool { uid.hasPrefix("com_uaudio_driver") || name.hasPrefix("Universal Audio") }
+}
+
+public enum AudioDevices {
+    public static func all() -> [AudioDeviceInfo] {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.compactMap(info)
+    }
+
+    public static func apollo() -> AudioDeviceInfo? {
+        all().first { $0.isApollo && !$0.inputChannels.isEmpty && !$0.outputChannels.isEmpty }
+    }
+
+    public static func info(_ id: AudioObjectID) -> AudioDeviceInfo? {
+        let name = string(id, kAudioObjectPropertyName) ?? "?"
+        let uid = string(id, kAudioDevicePropertyDeviceUID) ?? ""
+        let inputs = channelNames(id, scope: kAudioObjectPropertyScopeInput)
+        let outputs = channelNames(id, scope: kAudioObjectPropertyScopeOutput)
+        var rate: Float64 = 0
+        _ = get(id, kAudioDevicePropertyNominalSampleRate, &rate)
+        var frames: UInt32 = 0
+        _ = get(id, kAudioDevicePropertyBufferFrameSize, &frames)
+        return AudioDeviceInfo(
+            id: id, uid: uid, name: name,
+            inputChannels: inputs, outputChannels: outputs,
+            sampleRate: rate, bufferFrames: Int(frames),
+            inputLatency: latency(id, scope: kAudioObjectPropertyScopeInput),
+            outputLatency: latency(id, scope: kAudioObjectPropertyScopeOutput)
+        )
+    }
+
+    /// Размер буфера ввода-вывода. У HAL это настройка процесса: другие программы её не видят.
+    @discardableResult
+    public static func setBufferFrames(_ id: AudioObjectID, _ frames: Int) -> Bool {
+        var value = UInt32(frames)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyBufferFrameSize, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        return AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
+    }
+
+    public static func bufferRange(_ id: AudioObjectID) -> ClosedRange<Int> {
+        var range = AudioValueRange()
+        guard get(id, kAudioDevicePropertyBufferFrameSizeRange, &range) == noErr else { return 32...1024 }
+        return Int(range.mMinimum)...Int(range.mMaximum)
+    }
+
+    // MARK: - Внутреннее
+
+    static func channelNames(_ id: AudioObjectID, scope: AudioObjectPropertyScope) -> [String] {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 16)
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, raw) == noErr else { return [] }
+        let list = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        let count = list.reduce(0) { $0 + Int($1.mNumberChannels) }
+        guard count > 0 else { return [] }
+        return (1...count).map { channel in
+            let name = string(id, kAudioObjectPropertyElementName, scope: scope, element: UInt32(channel)) ?? ""
+            return name.isEmpty ? "\(channel)" : name
+        }
+    }
+
+    static func latency(_ id: AudioObjectID, scope: AudioObjectPropertyScope) -> Int {
+        var latency: UInt32 = 0
+        var safety: UInt32 = 0
+        _ = get(id, kAudioDevicePropertyLatency, &latency, scope: scope)
+        _ = get(id, kAudioDevicePropertySafetyOffset, &safety, scope: scope)
+        return Int(latency + safety)
+    }
+
+    static func get<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> OSStatus {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value)
+    }
+
+    static func string(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal, element: UInt32 = kAudioObjectPropertyElementMain) -> String? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr, let value else { return nil }
+        return value.takeRetainedValue() as String
+    }
+}
