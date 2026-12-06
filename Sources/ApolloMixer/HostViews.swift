@@ -33,6 +33,10 @@ struct HostChainStrip: View {
                     routeLine("ВЫХОД", app.host.channelLabel(chain.outputs, output: true))
                 }
 
+                if HostToolbox.outputActive(chain.outputs, host: host, mixer: app.mixer) == false {
+                    inactiveOutputWarning(chain)
+                }
+
                 ChipToggle(title: chain.enabled ? "ВКЛ" : "ВЫКЛ", isOn: chain.enabled, tint: Theme.cpu) {
                     host.updateChain(chainID) { $0.enabled.toggle() }
                 }
@@ -107,6 +111,33 @@ struct HostChainStrip: View {
         return first
     }
 
+
+    /// Выход цепочки — выключенная в Apollo полоса VIRTUAL: звук после плагинов не слышен.
+    @ViewBuilder
+    private func inactiveOutputWarning(_ chain: HostChainConfig) -> some View {
+        let pairs = HostToolbox.activeFreeVirtualPairs(host: app.host, mixer: app.mixer, excluding: chain.id)
+        VStack(spacing: 4) {
+            Text("ВЫХОД ВЫКЛЮЧЕН")
+                .font(.system(size: 8, weight: .heavy))
+                .foregroundStyle(Theme.danger)
+            if let pair = pairs.first {
+                Button("→ \(app.host.channelLabel([pair, pair + 1], output: true))") {
+                    HostToolbox.moveChain(host: app.host, mixer: app.mixer, id: chain.id, outputs: [pair, pair + 1])
+                }
+                .font(.system(size: 9, weight: .semibold))
+                .help("Перенести цепочку на включённую пару VIRTUAL")
+            } else {
+                Text("включи VIRTUAL в Console")
+                    .font(.system(size: 8))
+                    .foregroundStyle(Theme.label)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(4)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.danger.opacity(0.12)))
+        .help(HostToolbox.inactiveOutputHint)
+    }
     private func routeLine(_ title: String, _ value: String) -> some View {
         HStack(spacing: 3) {
             Text(title).font(.system(size: 7, weight: .bold)).foregroundStyle(Theme.label)
@@ -240,7 +271,8 @@ struct NewChainSheet: View {
                 Toggle("Стерео (вход и следующий за ним)", isOn: $stereoInput)
                 Picker("Выход (стерео)", selection: $output) {
                     ForEach(Array(stride(from: 0, to: max(0, outputs.count - 1), by: 2)), id: \.self) { index in
-                        Text("\(outputs[index]) / \(outputs[index + 1])").tag(index)
+                        let off = HostToolbox.outputActive([index, index + 1], host: app.host, mixer: app.mixer) == false
+                        Text("\(outputs[index]) / \(outputs[index + 1])" + (off ? " — выключен в Apollo" : "")).tag(index)
                     }
                 }
             }
@@ -264,7 +296,11 @@ struct NewChainSheet: View {
         .padding(20)
         .frame(width: 440)
         .onAppear {
-            if let virtual = outputs.firstIndex(where: { $0.hasPrefix("VIRTUAL") }) { output = virtual - virtual % 2 }
+            if let active = HostToolbox.activeFreeVirtualPairs(host: app.host, mixer: app.mixer).first {
+                output = active
+            } else if let virtual = outputs.firstIndex(where: { $0.hasPrefix("VIRTUAL") }) {
+                output = virtual - virtual % 2
+            }
         }
     }
 
@@ -303,10 +339,10 @@ struct HostStatusChip: View {
 
     var body: some View {
         let host = app.host
-        if !host.chains.isEmpty || host.isRunning {
+        if !host.chains.isEmpty || host.isEnabled {
             Button {
                 Task {
-                    if host.isRunning { host.stop() } else { await host.start() }
+                    if host.isEnabled { host.stop() } else { await host.start() }
                 }
             } label: {
                 HStack(spacing: 4) {
@@ -325,6 +361,7 @@ struct HostStatusChip: View {
     private var text: String {
         switch app.host.state {
         case .running: return String(format: "CPU %.0f%%", app.host.load * 100)
+        case .idle: return "CPU ждёт"
         case .stopped: return "CPU выкл"
         case .failed: return "CPU ошибка"
         }
@@ -333,6 +370,7 @@ struct HostStatusChip: View {
     private var color: Color {
         switch app.host.state {
         case .running: return app.host.load > 0.7 ? .orange : Theme.cpu
+        case .idle: return Theme.cpu.opacity(0.4)
         case .stopped: return Theme.label
         case .failed: return Theme.danger
         }
@@ -341,6 +379,7 @@ struct HostStatusChip: View {
     private var help: String {
         switch app.host.state {
         case .running: return "Хост плагинов работает, буфер \(app.host.settings.bufferFrames). Перегрузок: \(app.host.overloads). Клик — выключить."
+        case .idle: return "Хост включён, но все плагины в байпасе или цепочки пустые: вход Apollo закрыт, микрофон не используется. Откроется сам, как только понадобится. Клик — выключить."
         case .stopped: return "Хост сторонних плагинов выключен. Клик — включить."
         case .failed(let reason): return reason + " Клик — попробовать снова."
         }
@@ -358,13 +397,14 @@ struct HostSettingsView: View {
                 LabeledContent("Состояние") {
                     switch host.state {
                     case .running: Text("работает").foregroundStyle(.green)
+                    case .idle: Text("ждёт: нет работающих плагинов, вход закрыт").foregroundStyle(.secondary)
                     case .stopped: Text("выключен").foregroundStyle(.secondary)
                     case .failed(let reason): Text(reason).foregroundStyle(Theme.danger)
                     }
                 }
                 HStack {
-                    Button(host.isRunning ? "Выключить" : "Включить") {
-                        Task { if host.isRunning { host.stop() } else { await host.start() } }
+                    Button(host.isEnabled ? "Выключить" : "Включить") {
+                        Task { if host.isEnabled { host.stop() } else { await host.start() } }
                     }
                 }
                 Picker("Буфер", selection: Binding(
@@ -383,7 +423,7 @@ struct HostSettingsView: View {
             } header: {
                 Text("Хост сторонних плагинов")
             } footer: {
-                Text("Меньше буфер — меньше задержка, но выше нагрузка и риск щелчков. Для гитары вживую обычно 64. Буфер меняется только для Apollo Mixer, у DAW свой.")
+                Text("Меньше буфер — меньше задержка, но выше нагрузка и риск щелчков. Для гитары вживую обычно 64. Буфер меняется только для Apollo Mixer, у DAW свой.\n\nВход Apollo (для macOS это «микрофон») открыт, только пока хоть один плагин в цепочке работает. Если всё в байпасе, цепочки выключены или пусты, вход закрывается через 2 секунды; полоса VIRTUAL при этом молчит, сухой сигнал остаётся на полосе входа.")
             }
         }
         .formStyle(.grouped)

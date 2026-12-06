@@ -22,20 +22,26 @@ final class RenderGraph: @unchecked Sendable {
     }
 
     /// Один плагин в цепочке.
+    ///
+    /// Рендер идёт через v2 API (`AudioUnitRender` + колбэк входа на самом юните), а не через
+    /// `AUAudioUnit.renderBlock`: мост v3 для части AUv2-плагинов (Antares Auto-Tune и другие на JUCE)
+    /// не вызывает pull-блок входа, и плагин обрабатывает мусор — тишина или упор в 0 dBFS.
     final class Stage: @unchecked Sendable {
-        let render: AURenderBlock
+        let unit: AudioUnit
         let inputChannels: Int
         let outputChannels: Int
         /// Откуда плагин тянет вход: указатели выставляются перед вызовом render.
         let source: UnsafeMutablePointer<UnsafeMutablePointer<Float>?>
         let output: UnsafeMutableAudioBufferListPointer
         let scratch = StereoBuffer()
-        let pull: AURenderPullInputBlock
+        /// Буферы входа, если плагин просит их у нас (mData == nil): по одному на канал, чтобы
+        /// обработка «на месте» не портила соседний канал.
+        let inputScratch = StereoBuffer()
         /// Байпас меняется из UI без пересборки графа.
         let bypass: UnsafeMutablePointer<Bool>
 
-        init(render: @escaping AURenderBlock, inputChannels: Int, outputChannels: Int, bypass: UnsafeMutablePointer<Bool>) {
-            self.render = render
+        init(unit: AudioUnit, hasInput: Bool, inputChannels: Int, outputChannels: Int, bypass: UnsafeMutablePointer<Bool>) {
+            self.unit = unit
             self.inputChannels = inputChannels
             self.outputChannels = outputChannels
             self.bypass = bypass
@@ -43,26 +49,43 @@ final class RenderGraph: @unchecked Sendable {
             source.initialize(repeating: nil, count: 2)
             self.source = source
             output = AudioBufferList.allocate(maximumBuffers: outputChannels)
-            let channels = inputChannels
-            pull = { _, _, frames, _, inputData in
-                let list = UnsafeMutableAudioBufferListPointer(inputData)
-                let bytes = Int(frames) * MemoryLayout<Float>.size
-                for index in 0..<min(list.count, channels) {
-                    guard let from = source[index] else { continue }
-                    if list[index].mData == nil {
-                        list[index].mData = UnsafeMutableRawPointer(from)
-                    } else {
-                        list[index].mData!.copyMemory(from: from, byteCount: bytes)
-                    }
-                    list[index].mDataByteSize = UInt32(bytes)
-                }
+            guard hasInput else { return }
+            // Колбэк держит юнит, а не граф: при пересборке новый Stage просто переставляет его на себя.
+            // Старый граф, если успеет сыграть ещё цикл, потянет вход из буферов нового — они живы.
+            var callback = AURenderCallbackStruct(inputProc: { refCon, _, _, _, frames, ioData in
+                guard let ioData else { return noErr }
+                Unmanaged<Stage>.fromOpaque(refCon).takeUnretainedValue().provideInput(frames: Int(frames), ioData)
                 return noErr
-            }
+            }, inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
+            AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
         }
 
         deinit {
             source.deallocate()
             free(output.unsafeMutablePointer)
+        }
+
+        fileprivate func provideInput(frames: Int, _ ioData: UnsafeMutablePointer<AudioBufferList>) {
+            let list = UnsafeMutableAudioBufferListPointer(ioData)
+            let count = min(frames, RenderGraph.maxFrames)
+            for index in 0..<list.count {
+                if list[index].mData == nil {
+                    list[index].mData = UnsafeMutableRawPointer(index == 0 ? inputScratch.left : inputScratch.right)
+                }
+                let target = list[index].mData!.assumingMemoryBound(to: Float.self)
+                if let from = source[min(index, 1)] {
+                    target.update(from: from, count: count)
+                } else {
+                    target.update(repeating: 0, count: count)
+                }
+                list[index].mDataByteSize = UInt32(count * MemoryLayout<Float>.size)
+            }
+        }
+
+        /// Один вызов плагина: вход берётся из `source`, выход — в `output`.
+        func render(_ timestamp: UnsafePointer<AudioTimeStamp>, frames: Int) -> OSStatus {
+            var flags = AudioUnitRenderActionFlags()
+            return AudioUnitRender(unit, &flags, timestamp, 0, UInt32(frames), output.unsafeMutablePointer)
         }
     }
 
@@ -121,8 +144,7 @@ final class RenderGraph: @unchecked Sendable {
                     stage.output[index].mDataByteSize = UInt32(bytes)
                     stage.output[index].mData = UnsafeMutableRawPointer(index == 0 ? stage.scratch.left : stage.scratch.right)
                 }
-                var flags = AudioUnitRenderActionFlags()
-                let status = stage.render(&flags, timestamp, AUAudioFrameCount(frames), 0, stage.output.unsafeMutablePointer, stage.pull)
+                let status = stage.render(timestamp, frames: frames)
                 guard status == noErr else { continue } // плагин не отработал — сигнал идёт мимо него
                 if let out = stage.output[0].mData {
                     left.update(from: out.assumingMemoryBound(to: Float.self), count: frames)

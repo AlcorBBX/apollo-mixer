@@ -3,7 +3,8 @@ import ApolloMixerKit
 import SwiftUI
 
 /// Окно плагина в слоте: питание, все параметры, замена и удаление.
-/// Родной интерфейс UAD рисует только Console, здесь — параметры как их отдаёт Engine.
+/// Родной интерфейс UAD рисует только Console. Для частых приборов здесь своя панель (`PluginPanels`),
+/// для остальных — параметры сеткой, как их отдаёт Engine.
 struct PluginEditor: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -11,11 +12,18 @@ struct PluginEditor: View {
     @State private var filter = ""
     @State private var picking = false
     @State private var confirmRemove = false
+    /// «Все параметры» вместо панели. Общий выбор для всех окон: кто предпочитает сетку, тот везде.
+    @AppStorage("pluginEditorShowsGrid") private var showsGrid = false
 
     private var mixer: MixerState { app.mixer }
     private var engineName: String { mixer.string(effectPath + "/EffectName") ?? "" }
     private var displayName: String { engineName.hasPrefix("UAD ") ? String(engineName.dropFirst(4)) : engineName }
     private var isUnison: Bool { effectPath.contains("/preamps/") }
+
+    /// Своя панель, если плагин известен и все её обязательные параметры нашлись по именам.
+    private func panel(_ parameters: [PluginParameter]) -> PanelBinding? {
+        PluginPanels.binding(effectName: engineName, isUnison: isUnison, parameters: parameters.map { ($0.index, $0.name) })
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,7 +39,12 @@ struct PluginEditor: View {
                 }
                 .frame(maxHeight: .infinity)
             } else {
-                parameters
+                let all = mixer.pluginParameters(effectPath)
+                if !showsGrid, let binding = panel(all) {
+                    PluginPanelView(binding: binding, parameters: all)
+                } else {
+                    parameters
+                }
             }
         }
         .frame(minWidth: 420, idealWidth: 640, minHeight: 300, idealHeight: 520)
@@ -90,11 +103,22 @@ struct PluginEditor: View {
             }
             Spacer()
             if !engineName.isEmpty {
-                if mixer.pluginParameters(effectPath).count > 12 {
+                let all = mixer.pluginParameters(effectPath)
+                let hasPanel = panel(all) != nil
+                if hasPanel {
+                    Button {
+                        showsGrid.toggle()
+                    } label: {
+                        Label(showsGrid ? "Панель" : "Все параметры", systemImage: showsGrid ? "dial.medium" : "square.grid.3x3")
+                    }
+                    .help(showsGrid ? "Показать панель прибора" : "Показать все параметры сеткой")
+                }
+                if all.count > 12, !hasPanel || showsGrid {
                     TextField("Параметр", text: $filter)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 140)
                 }
+                PluginPresetMenu(effectPath: effectPath, engineName: engineName)
                 Button("Заменить…") { picking = true }
                     .popover(isPresented: $picking) { picker }
                 Button {

@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var showLog = false
     @State private var showUpdate = false
     @State private var showNewChain = false
+    /// Вкладка: `nil` — основной микс, иначе `OutputMix.id` (`cue1` = HP, `cue2` = LINE 3/4).
+    @State private var mixTab: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,7 +59,24 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
     private var mixerBody: some View {
+        VStack(spacing: 0) {
+            MixTabBar(selection: $mixTab)
+            if let id = mixTab, let mix = mixer.outputMixes.first(where: { $0.id == id }) {
+                HStack(alignment: .top, spacing: 8) {
+                    OutputMixBody(mix: mix)
+                    MonitorSection()
+                        .padding(.vertical, 8)
+                        .padding(.trailing, 8)
+                }
+            } else {
+                mainMix
+            }
+        }
+    }
+
+    private var mainMix: some View {
         HStack(alignment: .top, spacing: 8) {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 6) {
@@ -66,6 +85,7 @@ struct ContentView: View {
                     AddChainStrip(showNew: $showNewChain)
                     Rectangle().fill(Color.black.opacity(0.4)).frame(width: 2)
                     ForEach(mixer.childIndices(of: "/devices/0/auxs"), id: \.self) { AuxStrip(index: $0) }
+                    if let talkback = mixer.talkbackInput { TalkbackStrip(index: talkback) }
                 }
                 .padding(8)
                 .frame(maxHeight: .infinity)
@@ -76,7 +96,7 @@ struct ContentView: View {
         }
     }
 
-    private var visibleInputs: [Int] { mixer.visibleInputs }
+    private var visibleInputs: [Int] { app.shownInputs }
 }
 
 struct StatusBar: View {
@@ -97,6 +117,7 @@ struct StatusBar: View {
             item("CLOCK", (mixer.string("/ClockSource") ?? "—") + (mixer.bool("/ClockLocked") ? "" : " ⚠︎"))
             item("DSP", String(format: "%.0f%%", mixer.double("/TotalDSPLoad") ?? 0))
             item("DELAY COMP", mixer.string("/MaxDelayComp") ?? "—")
+            InsertPrintAllToggle()
             Spacer()
             if let error = mixer.lastError {
                 Text(error)
@@ -115,6 +136,7 @@ struct StatusBar: View {
                 .buttonStyle(.plain)
                 .help("Обновить приложение из исходников")
             }
+            SessionChip()
             HostStatusChip()
             AgentStatusChip(showLog: $showLog)
             Button {
@@ -158,5 +180,30 @@ struct StatusBar: View {
             Text(title).font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.label)
             Text(value).font(.system(size: 11).monospacedDigit())
         }
+    }
+}
+
+/// Общий REC/MON вставок, как кнопка INSERT EFFECTS в Console: пишет режим во все полосы.
+struct InsertPrintAllToggle: View {
+    @Environment(MixerState.self) private var mixer
+
+    var body: some View {
+        let mode = mixer.globalInsertPrint
+        Menu {
+            Button("REC — печатать вставки в запись") { mixer.setAllInsertPrint(.rec) }
+            Button("MON — вставки только в мониторинге") { mixer.setAllInsertPrint(.mon) }
+        } label: {
+            HStack(spacing: 4) {
+                Text("INSERTS").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.label)
+                Text(mode == .mixed ? "REC/MON" : mode.rawValue.uppercased())
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(mode == .rec ? Theme.danger : Theme.text)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Печать UAD-вставок всех полос: REC — в запись, MON — только мониторинг. Сейчас: "
+              + (mode == .mixed ? "по-разному на полосах" : mode.rawValue.uppercased()))
     }
 }

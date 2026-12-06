@@ -105,8 +105,13 @@ struct Knob: View {
                     local = next
                     if throttle.allow() { onChange(next) }
                 }
-                .onEnded { _ in
-                    if let local { onChange(local) }
+                .onEnded { drag in
+                    // ⌥-клик без движения — сброс к умолчанию (⌥ с движением — точная подстройка).
+                    if let resetValue, isOptionClick(drag) {
+                        onChange(resetValue)
+                    } else if let local {
+                        onChange(local)
+                    }
                     if dragStart != nil { onEnd?() }
                     dragStart = nil
                     local = nil
@@ -114,7 +119,11 @@ struct Knob: View {
                 }
         )
         .onTapGesture(count: 2) {
-            if let resetValue { onChange(resetValue) }
+            if let resetValue {
+                onBegin?()
+                onChange(resetValue)
+                onEnd?()
+            }
         }
     }
 
@@ -166,8 +175,12 @@ struct VerticalFader: View {
                         local = next
                         if throttle.allow() { onChange(next) }
                     }
-                    .onEnded { _ in
-                        if let local { onChange(local) }
+                    .onEnded { drag in
+                        if let resetValue, isOptionClick(drag) {
+                            onChange(resetValue)
+                        } else if let local {
+                            onChange(local)
+                        }
                         local = nil
                         dragStart = nil
                         throttle.reset()
@@ -224,6 +237,71 @@ struct MeterBar: View {
     static func fraction(_ db: Double) -> Double {
         min(1, max(0, (db + 77) / 77))
     }
+}
+
+/// Клик с ⌥ без перетаскивания.
+@MainActor
+func isOptionClick(_ drag: DragGesture.Value) -> Bool {
+    NSEvent.modifierFlags.contains(.option) && abs(drag.translation.width) < 2 && abs(drag.translation.height) < 2
+}
+
+/// Подпись значения, которую можно отредактировать: двойной клик или ⌘-клик → поле ввода,
+/// Return — записать, Esc — отменить. `parse` получает число, введённое пользователем.
+struct EditableValue: View {
+    let text: String
+    var font: Font = .system(size: 11, weight: .medium).monospacedDigit()
+    var help = "Двойной клик или ⌘-клик — ввести значение"
+    let commit: (Double) -> Void
+
+    @State private var editing = false
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if editing {
+            TextField("", text: $draft)
+                .textFieldStyle(.plain)
+                .font(font)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 2)
+                .background(RoundedRectangle(cornerRadius: 3).fill(Theme.well))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.accent.opacity(0.7)))
+                .frame(maxWidth: 70)
+                .focused($focused)
+                .onAppear { focused = true }
+                .onSubmit {
+                    if let value = parseNumber(draft) { commit(value) }
+                    editing = false
+                }
+                .onExitCommand { editing = false }
+                .onChange(of: focused) { _, now in if !now { editing = false } }
+        } else {
+            Text(text)
+                .font(font)
+                .foregroundStyle(Theme.text)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { begin() }
+                .simultaneousGesture(TapGesture().modifiers(.command).onEnded { begin() })
+                .help(help)
+        }
+    }
+
+    private func begin() {
+        draft = text.replacingOccurrences(of: " dB", with: "").replacingOccurrences(of: "−∞", with: "-inf")
+        editing = true
+    }
+}
+
+/// «−12,5», «-12.5 dB», «+3», «-inf» → число. «-inf» — минимум (−1000, вызывающий ограничит диапазоном).
+func parseNumber(_ text: String) -> Double? {
+    var cleaned = text.lowercased()
+        .replacingOccurrences(of: "−", with: "-")
+        .replacingOccurrences(of: ",", with: ".")
+        .replacingOccurrences(of: "db", with: "")
+        .trimmingCharacters(in: .whitespaces)
+    if cleaned.hasPrefix("+") { cleaned.removeFirst() }
+    if cleaned == "-inf" || cleaned == "-∞" { return -1000 }
+    return Double(cleaned)
 }
 
 func formatDB(_ value: Double?) -> String {

@@ -37,8 +37,71 @@ scripts/bundle.sh release
 open build/ApolloMixer.app
 ```
 
-Приложение подписывается ad-hoc. При первом запуске CPU-цепочки macOS спросит доступ к
-микрофону: он нужен, чтобы читать входы Apollo. После пересборки вопрос может повториться.
+Когда в CPU-цепочке впервые заработает плагин, macOS спросит доступ к микрофону: он нужен, чтобы
+читать входы Apollo. Пока все плагины в байпасе или цепочки пусты, вход закрыт и к микрофону
+приложение не обращается. Чтобы вопрос не повторялся после каждой пересборки, см. «Подпись» ниже.
+
+## Подпись
+
+macOS запоминает разрешение на микрофон за *требованием подписи* приложения (designated
+requirement). У ad-hoc-подписи оно состоит из хэша самого кода, поэтому каждая пересборка для
+системы — новое приложение, и вопрос про микрофон приходит снова. `scripts/bundle.sh` выбирает
+подпись так:
+
+1. **`DEVELOPER_ID`** задан — подпись Developer ID с hardened runtime (см. ниже).
+2. В связке ключей есть сертификат **«Apollo Mixer Local Signing»** (или тот, что в
+   `SIGNING_IDENTITY`) — подпись им. Требование подписи привязано к сертификату и не меняется
+   между сборками, в том числе при обновлении из самого приложения.
+3. Иначе — ad-hoc, как раньше.
+
+Сертификат создаётся один раз и только на этой машине:
+
+```bash
+scripts/make-signing-cert.sh
+```
+
+Скрипт делает самоподписанный сертификат для подписи кода и кладёт его в связку ключей входа.
+Доверять ему в системе не нужно: `security find-identity` покажет `CSSMERR_TP_NOT_TRUSTED`, это
+нормально. Если при первой подписи macOS спросит доступ к ключу, введите пароль входа и нажмите
+«Разрешить всегда». После перехода с ad-hoc на сертификат macOS спросит микрофон ещё один,
+последний раз. Не удаляйте и не пересоздавайте сертификат: новый сертификат — новое требование
+подписи. Если в списке «Конфиденциальность → Микрофон» висят старые записи, их можно сбросить:
+
+```bash
+tccutil reset Microphone local.apollomixer.app
+```
+
+Проверить, что подпись стабильна: `codesign -d -r- build/ApolloMixer.app` должен показывать
+одинаковую строку `designated => … certificate leaf = H"…"` после любой пересборки.
+
+Другим людям такая сборка не подходит: Gatekeeper её не знает. Для раздачи нужен Developer ID.
+
+### Developer ID и нотаризация (заготовка)
+
+Нужен аккаунт Apple Developer. Если он появится:
+
+```bash
+xcrun notarytool store-credentials apollo-notary --apple-id you@example.com --team-id TEAMID
+```
+
+```bash
+DEVELOPER_ID="Developer ID Application: Имя (TEAMID)" NOTARY_PROFILE=apollo-notary scripts/bundle.sh release
+```
+
+С `DEVELOPER_ID` приложение и `apollo-mcp` подписываются с hardened runtime, timestamp и
+entitlements из `scripts/ApolloMixer.entitlements` (`audio-input` для входов Apollo и
+`disable-library-validation`, чтобы грузить чужие Audio Units в процесс). С `NOTARY_PROFILE`
+сборка ещё и уходит на нотаризацию (`notarytool submit --wait`), а билет пришивается
+`stapler staple`. Без этих переменных шаги пропускаются.
+
+## Иконка
+
+Исходник — `Resources/AppIcon/make-icon.swift`, он рисует `Resources/AppIcon/AppIcon-1024.png`.
+`bundle.sh` делает из PNG `AppIcon.icns`. Перерисовать после правки скрипта:
+
+```bash
+swift Resources/AppIcon/make-icon.swift
+```
 
 Тесты:
 
@@ -65,6 +128,8 @@ claude mcp add --transport http --scope user apollo-mixer http://127.0.0.1:17410
 | `Sources/ApolloMixer` | Приложение SwiftUI |
 | `Sources/apollo-mcp` | Мост stdio → HTTP для MCP-клиентов |
 | `Tests/ApolloMixerKitTests` | Тесты (без железа: Engine подменяется) |
+| `scripts/` | Сборка `.app`, сертификат для подписи, entitlements |
+| `Resources/AppIcon` | Иконка: скрипт-исходник и PNG |
 | `docs/architecture.md` | Как устроено приложение: MCP, обновления, плагины, AU-хост |
 
 ## Ограничения

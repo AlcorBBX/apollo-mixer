@@ -32,16 +32,54 @@ public final class HostToolbox {
     @discardableResult
     public static func createChain(host: AudioHost, mixer: MixerState, name: String, inputs: [Int], outputs: [Int]) -> UUID {
         let id = host.addChain(name: name, inputs: inputs, outputs: outputs)
-        if outputs.count == 2, let device = host.device ?? AudioDevices.apollo(), device.outputChannels.indices.contains(outputs[0]) {
-            let channel = device.outputChannels[outputs[0]]
-            if let strip = mixer.childIndices(of: "/devices/0/inputs").first(where: { mixer.string("/devices/0/inputs/\($0)/Name") == channel }),
-               !mixer.bool("/devices/0/inputs/\(strip)/Stereo") {
-                mixer.set("/devices/0/inputs/\(strip)/Stereo", .bool(true))
-            }
-        }
-        if !host.isRunning { Task { await host.start() } }
+        makeStereo(host: host, mixer: mixer, outputs: outputs)
+        if !host.isEnabled { Task { await host.start() } }
         return id
     }
+
+    /// Переводит цепочку на другую пару выходов. Полоса новой пары становится стерео.
+    public static func moveChain(host: AudioHost, mixer: MixerState, id: UUID, outputs: [Int]) {
+        host.updateChain(id) { $0.outputs = outputs }
+        makeStereo(host: host, mixer: mixer, outputs: outputs)
+    }
+
+    private static func makeStereo(host: AudioHost, mixer: MixerState, outputs: [Int]) {
+        guard outputs.count == 2, let strip = mixerStrip(forOutput: outputs[0], host: host, mixer: mixer),
+              !mixer.bool("/devices/0/inputs/\(strip)/Stereo") else { return }
+        mixer.set("/devices/0/inputs/\(strip)/Stereo", .bool(true))
+    }
+
+    /// Полоса микшера, в которую приходит канал выхода устройства (VIRTUAL 3 → полоса «VIRTUAL 3»).
+    public static func mixerStrip(forOutput channel: Int, host: AudioHost, mixer: MixerState) -> Int? {
+        guard let device = host.device ?? AudioDevices.apollo(), device.outputChannels.indices.contains(channel) else { return nil }
+        let name = device.outputChannels[channel]
+        return mixer.childIndices(of: "/devices/0/inputs").first { mixer.string("/devices/0/inputs/\($0)/Name") == name }
+    }
+
+    /// Слышен ли выход цепочки в микшере. `false` — полоса VIRTUAL есть, но Engine её выключил
+    /// (на Twin X VIRTUAL-каналы делят ресурсы с Channel DSP Pairing). `nil` — полосы нет совсем
+    /// (например, выход MON или HP).
+    public static func outputActive(_ outputs: [Int], host: AudioHost, mixer: MixerState) -> Bool? {
+        guard let first = outputs.first, let strip = mixerStrip(forOutput: first, host: host, mixer: mixer) else { return nil }
+        return mixer.bool("/devices/0/inputs/\(strip)/Active")
+    }
+
+    /// Пары VIRTUAL (номер левого канала выхода), чья полоса в микшере включена и которые не заняты
+    /// другими цепочками.
+    public static func activeFreeVirtualPairs(host: AudioHost, mixer: MixerState, excluding chainID: UUID? = nil) -> [Int] {
+        guard let device = host.device ?? AudioDevices.apollo() else { return [] }
+        let used = Set(host.chains.filter { $0.id != chainID }.flatMap(\.outputs))
+        return device.outputChannels.indices.filter { index in
+            index + 1 < device.outputChannels.count
+                && device.outputChannels[index].hasPrefix("VIRTUAL")
+                && device.outputChannels[index + 1].hasPrefix("VIRTUAL")
+                && !used.contains(index) && !used.contains(index + 1)
+                && outputActive([index, index + 1], host: host, mixer: mixer) == true
+        }
+    }
+
+    /// Подсказка, если выход цепочки в микшере не слышен.
+    public static let inactiveOutputHint = "Полоса этой пары VIRTUAL выключена в Apollo, обработанный звук в микшер не попадает. Включи VIRTUAL-каналы: UAD Console → Settings → Hardware → Channel DSP Pairing → VIRTUAL CHANNELS — или перенеси цепочку на включённую пару."
 
     /// «MIC/LINE/HIZ 1» → «ANALOG 1»: так вход называется в микшере.
     public static func shortName(_ channel: String) -> String {
@@ -56,7 +94,7 @@ public final class HostToolbox {
             MCPTool(
                 name: "get_cpu_chains",
                 title: "CPU-цепочки",
-                description: "Цепочки сторонних плагинов (Audio Units) на процессоре Mac: вход Apollo → плагины → пара VIRTUAL, которая приходит в микшер своей полосой. Плюс состояние хоста: работает ли, буфер, загрузка, задержка, входы и выходы устройства.",
+                description: "Цепочки сторонних плагинов (Audio Units) на процессоре Mac: вход Apollo → плагины → пара VIRTUAL, которая приходит в микшер своей полосой. Плюс состояние хоста: enabled — хост включён, running — вход Apollo открыт и звук идёт (вход открывается, только пока есть плагин не в байпасе), буфер, загрузка, задержка, входы и выходы устройства.",
                 inputSchema: Schema.object([:]),
                 readOnly: true
             ) { [unowned self] _, client in
@@ -91,11 +129,12 @@ public final class HostToolbox {
             MCPTool(
                 name: "set_cpu_chain",
                 title: "CPU-цепочка: вкл и уровень",
-                description: "enabled — пропускать ли звук через цепочку; gain_db — выходной уровень цепочки (−60…+12 dB).",
+                description: "enabled — пропускать ли звук через цепочку; gain_db — выходной уровень цепочки (−60…+12 dB); output — перенести на другую пару (левый канал: VIRTUAL 1, VIRTUAL 3). Выход должен быть включённой полосой микшера (output_active в get_cpu_chains).",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
                     "enabled": Schema.bool("Цепочка работает"),
                     "gain_db": Schema.number("Выходной уровень, dB"),
+                    "output": Schema.string("Левый канал новой пары выходов: VIRTUAL 1, VIRTUAL 3"),
                 ], required: ["chain"]),
                 readOnly: false
             ) { [unowned self] args, client in
@@ -105,13 +144,31 @@ public final class HostToolbox {
                 let gain = args["gain_db"]?.doubleValue.map { min(12, max(-60, $0)) }
                 if let enabled { parts.append(enabled ? "вкл" : "выкл") }
                 if let gain { parts.append("уровень \(MixerToolbox.db(gain))") }
-                guard !parts.isEmpty else { throw ToolError("Нечего менять: передай enabled или gain_db.") }
+                var newOutputs: [Int]?
+                if let name = args["output"]?.stringValue {
+                    guard let device = self.host.device ?? AudioDevices.apollo(),
+                          let index = Self.channelIndex(name, in: device.outputChannels), index + 1 < device.outputChannels.count else {
+                        throw ToolError("Выход «\(name)» не найден.")
+                    }
+                    let outputs = [index, index + 1]
+                    if let clash = self.host.chains.first(where: { $0.id != chain.id && !Set($0.outputs).isDisjoint(with: outputs) }) {
+                        throw ToolError("Выход \(device.outputChannels[index]) уже занят цепочкой «\(clash.name)».")
+                    }
+                    newOutputs = outputs
+                    parts.append("выход \(self.host.channelLabel(outputs, output: true))")
+                }
+                guard !parts.isEmpty else { throw ToolError("Нечего менять: передай enabled, gain_db или output.") }
                 return try self.perform(tool: "set_cpu_chain", summary: "CPU \(chain.name): " + parts.joined(separator: ", "), chain: chain.id, client: client) {
                     self.host.updateChain(chain.id) { config in
                         if let enabled { config.enabled = enabled }
                         if let gain { config.gainDB = gain }
                     }
-                    return [:]
+                    if let newOutputs { Self.moveChain(host: self.host, mixer: self.mixer, id: chain.id, outputs: newOutputs) }
+                    var result: [String: JSONValue] = [:]
+                    if Self.outputActive(self.host.chain(chain.id)?.outputs ?? [], host: self.host, mixer: self.mixer) == false {
+                        result["warning"] = .string(Self.inactiveOutputHint)
+                    }
+                    return result
                 }
             },
             MCPTool(
@@ -228,6 +285,7 @@ public final class HostToolbox {
     func snapshot() -> JSONValue {
         let device = host.device ?? AudioDevices.apollo()
         var result: [String: JSONValue] = [
+            "enabled": .bool(host.isEnabled),
             "running": .bool(host.isRunning),
             "buffer_frames": .number(Double(host.settings.bufferFrames)),
             "cpu_load": .number(Self.round(host.load * 100)),
@@ -244,6 +302,7 @@ public final class HostToolbox {
                 "name": .string(chain.name),
                 "input": .string(host.channelLabel(chain.inputs, output: false)),
                 "output": .string(host.channelLabel(chain.outputs, output: true)),
+                "output_active": Self.outputActive(chain.outputs, host: host, mixer: mixer).map(JSONValue.bool) ?? .null,
                 "enabled": .bool(chain.enabled),
                 "gain_db": .number(Self.round(chain.gainDB)),
                 "plugins": .array(chain.plugins.enumerated().map { index, slot in
@@ -285,13 +344,15 @@ public final class HostToolbox {
             }
             output = index
         } else {
+            // Сначала пара, чья полоса в микшере включена: в выключенную звук уйдёт в никуда.
             let used = Set(host.chains.flatMap(\.outputs))
             let virtual = device.outputChannels.indices.filter { device.outputChannels[$0].hasPrefix("VIRTUAL") }
-            guard let free = stride(from: virtual.first ?? 0, through: (virtual.last ?? 0) - 1, by: 2)
-                .first(where: { virtual.contains($0) && !used.contains($0) && !used.contains($0 + 1) }) else {
+            let free = stride(from: virtual.first ?? 0, through: (virtual.last ?? 0) - 1, by: 2)
+                .filter { virtual.contains($0) && !used.contains($0) && !used.contains($0 + 1) }
+            guard let pick = Self.activeFreeVirtualPairs(host: host, mixer: mixer).first ?? free.first else {
                 throw ToolError("Свободных пар VIRTUAL нет: укажи output или удали цепочку.")
             }
-            output = free
+            output = pick
         }
         let outputs = [output, output + 1]
         if let clash = host.chains.first(where: { !Set($0.outputs).isDisjoint(with: outputs) }) {
@@ -305,8 +366,10 @@ public final class HostToolbox {
         }
         let id = Self.createChain(host: host, mixer: mixer, name: name, inputs: inputs, outputs: outputs)
         agent.record(AgentAction(client: client, tool: "create_cpu_chain", summary: summary), paths: [Self.touchPath(id)])
-        return .object(["ok": .bool(true), "id": .string(id.uuidString), "name": .string(name),
-                        "mixer_strip": .string("VIRTUAL — полоса \(device.outputChannels[output]) в микшере")])
+        var result: [String: JSONValue] = ["ok": .bool(true), "id": .string(id.uuidString), "name": .string(name),
+                                           "mixer_strip": .string("VIRTUAL — полоса \(device.outputChannels[output]) в микшере")]
+        if Self.outputActive(outputs, host: host, mixer: mixer) == false { result["warning"] = .string(Self.inactiveOutputHint) }
+        return .object(result)
     }
 
     private func addPlugin(_ args: [String: JSONValue], client: String) async throws -> JSONValue {

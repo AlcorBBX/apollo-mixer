@@ -14,7 +14,7 @@ public final class MixerToolbox {
         self.catalog = catalog
     }
 
-    private var agent: AgentControl { mixer.agent }
+    var agent: AgentControl { mixer.agent }
     static let device = "/devices/0"
 
     public static let instructions = """
@@ -25,7 +25,9 @@ public final class MixerToolbox {
     Включение 48V, смена частоты/клока и резкий подъём громкости мониторов требуют подтверждения человека в окне приложения. \
     В слоты Apollo ставятся только UAD. Сторонние Audio Units работают на процессоре Mac в CPU-цепочках \
     (get_cpu_chains, create_cpu_chain, add_cpu_plugin, set_cpu_plugin): вход Apollo → плагины → пара VIRTUAL, \
-    которая приходит в микшер своей полосой. VST3/CLAP-only плагины пока не поддерживаются.
+    которая приходит в микшер своей полосой. VST3/CLAP-only плагины пока не поддерживаются. \
+    Миксы наушников и LINE 3/4 (cue): get_output_mix и set_output_mix; источник MIX — выход слушает основной микс, \
+    CUE — свой микс из посылов. ALT-мониторы: set_alt_monitor.
     """
 
     public func register(on server: MCPServer) {
@@ -75,9 +77,12 @@ public final class MixerToolbox {
             MCPTool(
                 name: "set_channel",
                 title: "Полоса",
-                description: "Фейдер (fader_db, −144…12), pan (−1…1), mute, solo и посылы полосы: sends — объект {\"AUX 1\": -10, \"HP\": -6} в dB.",
+                description: "Фейдер (fader_db, −144…12), pan (−1…1), mute, solo и посылы полосы: sends — объект {\"AUX 1\": -10, \"HP\": -6} в dB. Ещё: name — переименовать (пустая строка — заводское имя), hidden — скрыть полосу из микшера, color — цвет полосы.",
                 inputSchema: Schema.object([
                     "channel": Schema.channel,
+                    "name": Schema.string("Новое имя полосы. Пустая строка — вернуть заводское"),
+                    "hidden": Schema.bool("Скрыть полосу в микшере (как в Console)"),
+                    "color": Schema.enumeration(["none"] + StripColor.allCases.map(\.rawValue), "Цвет полосы, none — без цвета"),
                     "fader_db": Schema.number("Уровень фейдера, dB. 0 — номинал, −144 — тишина"),
                     "pan": Schema.number("−1 лево … 1 право"),
                     "mute": Schema.bool("Mute"),
@@ -116,6 +121,32 @@ public final class MixerToolbox {
                 ], required: ["aux"]),
                 readOnly: false
             ) { [unowned self] args, client in try await self.setAux(args, client: client) },
+            MCPTool(
+                name: "set_talkback",
+                title: "Talkback",
+                description: "Встроенный talkback-микрофон Apollo (кнопка TALK). talk — включить/выключить микрофон (на время talkback Engine сам включает DIM мониторов). level_db — фейдер полосы talkback, mute, sends — куда идёт talkback: {\"HP\": -6, \"LINE 3-4\": -144} в dB. Включённый TALK — открытый микрофон в наушниках, не оставляй его включённым без просьбы.",
+                inputSchema: Schema.object([
+                    "talk": Schema.bool("TALK: микрофон talkback вкл/выкл"),
+                    "level_db": Schema.number("Уровень полосы talkback, dB (−144…12)"),
+                    "mute": Schema.bool("Mute полосы talkback"),
+                    "sends": .object([
+                        "type": .string("object"),
+                        "description": .string("Посылы talkback по имени: HP, LINE 3-4, AUX 1, AUX 2. Значение — dB, −144 — выключен."),
+                        "additionalProperties": .object(["type": .string("number")]),
+                    ]),
+                ]),
+                readOnly: false
+            ) { [unowned self] args, client in try await self.setTalkback(args, client: client) },
+            MCPTool(
+                name: "set_insert_print",
+                title: "REC/MON вставок",
+                description: "Печатать ли UAD-вставки полосы в запись: mode=rec — плагины пишутся в DAW, mode=mon — плагины только в мониторинге, в DAW идёт сухой сигнал. channel — полоса или \"all\" для всех (общий переключатель Console). Unison-преамп печатается всегда.",
+                inputSchema: Schema.object([
+                    "channel": .object(["type": .array([.string("integer"), .string("string")]), "description": .string("Полоса (имя или индекс) или \"all\"")]),
+                    "mode": Schema.enumeration(["rec", "mon"], "rec — печатать вставки, mon — только мониторинг"),
+                ], required: ["channel", "mode"]),
+                readOnly: false
+            ) { [unowned self] args, client in try await self.setInsertPrint(args, client: client) },
             MCPTool(
                 name: "list_plugins",
                 title: "Каталог плагинов",
@@ -194,9 +225,9 @@ public final class MixerToolbox {
             MCPTool(
                 name: "set_setting",
                 title: "Общая настройка",
-                description: "Настройки Engine: MaxDelayComp (Off|Short|Medium|Medium-Long|Long — задержка мониторинга под плагины), ClipHold, PeakHold, PostFaderMetering, SampleRate, ClockSource. Частота и клок требуют подтверждения.",
+                description: "Настройки Engine: MaxDelayComp (Off|Short|Medium|Medium-Long|Long — задержка мониторинга под плагины), ClipHold, PeakHold, PostFaderMetering, SampleRate, ClockSource. Прибор: DeviceName (имя), DigitalInput (S/PDIF|ADAT — меняет набор входов), MonitorPlus20dBu (true — мониторный выход +20 dBu), Line34Plus4dBu (true — LINE 3/4 на +4 dBu), Line2GainBypass (true — Line Input Gain ANALOG 2 в BYPASS). Частота, клок и DigitalInput требуют подтверждения.",
                 inputSchema: Schema.object([
-                    "name": Schema.enumeration(["MaxDelayComp", "ClipHold", "PeakHold", "PostFaderMetering", "SampleRate", "ClockSource"], "Настройка"),
+                    "name": Schema.enumeration(Self.settingNames, "Настройка"),
                     "value": .object(["type": .array([.string("string"), .string("number"), .string("boolean")])]),
                 ], required: ["name", "value"]),
                 readOnly: false
@@ -222,12 +253,12 @@ public final class MixerToolbox {
                 ], required: ["path", "value"]),
                 readOnly: false
             ) { [unowned self] args, client in try await self.setProperty(args, client: client) },
-        ]
+        ] + outputMixTools()
     }
 
     // MARK: - Чтение
 
-    private func requireConnected(_ body: () throws -> JSONValue) throws -> JSONValue {
+    func requireConnected(_ body: () throws -> JSONValue) throws -> JSONValue {
         guard mixer.connection == .connected else { throw ToolError("Нет связи с UA Mixer Engine (\(mixer.connection)).") }
         return try body()
     }
@@ -246,7 +277,9 @@ public final class MixerToolbox {
                 "mute": .bool(mixer.bool(base + "/Mute")),
                 "solo": .bool(mixer.bool(base + "/Solo")),
                 "latency_samples": round(mixer.double(base + "/Latency"), places: 0),
+                "hidden": .bool(mixer.isHidden(index)),
             ]
+            if let color = mixer.looks.color(of: base) { strip["color"] = .string(color.rawValue) }
             let preamp = base + "/preamps/0"
             if mixer.has(preamp + "/Gain") {
                 strip["preamp"] = .object([
@@ -274,6 +307,7 @@ public final class MixerToolbox {
                     "power": .bool(mixer.bool(base + "/effects/\(slot)/Power")),
                 ])
             })
+            if let print = mixer.insertPrint(index) { strip["inserts_print"] = .string(print.rawValue) }
             inputs.append(.object(strip))
         }
 
@@ -299,7 +333,11 @@ public final class MixerToolbox {
                 "dim": .bool(mixer.bool(monitor + "/DimOn")),
                 "mono": .bool(mixer.bool(monitor + "/MixToMono")),
                 "headphone_mono": .bool(mixer.bool("\(d)/outputs/0/MixToMono")),
+                "selected": .string(AltMonitors.label(mixer.altMonitors.selection)),
             ]),
+            "output_mixes": .array(mixer.outputMixes.map { mix in
+                .object(["output": .string(mix.name), "source": .string(mixer.source(of: mix).title)])
+            }),
             "settings": .object([
                 "sample_rate": mixer.value("/SampleRate") ?? .null,
                 "clock_source": mixer.value("/ClockSource") ?? .null,
@@ -307,8 +345,31 @@ public final class MixerToolbox {
                 "delay_compensation": mixer.value("/MaxDelayComp") ?? .null,
                 "dsp_load_percent": round(mixer.double("/TotalDSPLoad"), places: 0),
                 "post_fader_metering": .bool(mixer.bool("/PostFaderMetering")),
-            ]),
+                "clip_hold": mixer.value("/ClipHold") ?? .null,
+                "peak_hold": mixer.value("/PeakHold") ?? .null,
+            ].merging(Self.deviceSettings.compactMap { setting in
+                guard let value = mixer.value(setting.path) else { return nil }
+                if setting.boolInverted == true { return (setting.name, .bool(!(value.boolValue ?? false))) }
+                return (setting.name, value)
+            }, uniquingKeysWith: { a, _ in a })),
+            "inserts_print_all": .string(mixer.globalInsertPrint.rawValue),
+            "talkback": talkbackSnapshot(),
             "ai_access": .string(agent.access == .allowed ? "allowed" : "paused"),
+        ])
+    }
+
+    func talkbackSnapshot() -> JSONValue {
+        guard let input = mixer.talkbackInput else { return .null }
+        let base = "\(Self.device)/inputs/\(input)"
+        var sends: [String: JSONValue] = [:]
+        for send in mixer.talkbackSends() {
+            sends[send.name] = round(mixer.double(base + "/sends/\(send.index)/Gain"))
+        }
+        return .object([
+            "talk": .bool(mixer.talkbackOn),
+            "level_db": round(mixer.double(base + "/FaderLevel")),
+            "mute": .bool(mixer.bool(base + "/Mute")),
+            "sends_db": .object(sends),
         ])
     }
 
@@ -466,6 +527,29 @@ public final class MixerToolbox {
         }
         if let mute = args["mute"]?.boolValue { writes.append(Write(base + "/Mute", .bool(mute), continuous: true, label: mute ? "mute" : "unmute")) }
         if let solo = args["solo"]?.boolValue { writes.append(Write(base + "/Solo", .bool(solo), continuous: true, label: solo ? "solo" : "solo выкл")) }
+        if let newName = args["name"]?.stringValue {
+            let path = mixer.inputNamePath(index)
+            let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let value: JSONValue = trimmed.isEmpty ? (mixer.info(path)?.defaultValue ?? .string(name)) : .string(trimmed)
+            writes.append(Write(path, value, label: "имя «\(value.stringValue ?? "")»"))
+        }
+        if let hidden = args["hidden"]?.boolValue {
+            writes.append(Write(base + "/ChannelHidden", .bool(hidden), label: hidden ? "скрыта" : "показана"))
+        }
+        var colorLabel: String?
+        if let raw = args["color"]?.stringValue {
+            let color = StripColor(rawValue: raw.lowercased())
+            guard color != nil || raw.lowercased() == "none" else {
+                throw ToolError("Цвета: none, " + StripColor.allCases.map(\.rawValue).joined(separator: ", "))
+            }
+            if let refusal = agent.writeRefusal() { throw ToolError(refusal) }
+            mixer.looks.setColor(color, of: base)
+            colorLabel = "цвет \(color?.title.lowercased() ?? "нет")"
+            if writes.isEmpty, args["sends"] == nil {
+                agent.record(AgentAction(client: client, tool: "set_channel", summary: "\(name): \(colorLabel!)"), paths: [base + "/"])
+                return .object(["ok": .bool(true), "applied": .array([.string(colorLabel!)])])
+            }
+        }
         if case .object(let sends)? = args["sends"] {
             for (sendName, level) in sends {
                 guard let db = level.doubleValue else { throw ToolError("Посыл \(sendName): нужно число в dB") }
@@ -480,7 +564,12 @@ public final class MixerToolbox {
                 writes.append(Write(base + "/sends/\(send)/Gain", .number(value), continuous: true, label: "посыл \(sendName) \(Self.db(value))"))
             }
         }
-        return try await perform(writes, tool: "set_channel", subject: name, client: client)
+        var result = try await perform(writes, tool: "set_channel", subject: name, client: client)
+        if let colorLabel, case .object(var fields) = result, case .array(let applied)? = fields["applied"] {
+            fields["applied"] = .array(applied + [.string(colorLabel)])
+            result = .object(fields)
+        }
+        return result
     }
 
     private func setMonitor(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
@@ -502,6 +591,63 @@ public final class MixerToolbox {
             writes.append(Write("\(Self.device)/outputs/0/MixToMono", .bool(on), label: "HP MONO \(on ? "вкл" : "выкл")"))
         }
         return try await perform(writes, tool: "set_monitor", subject: "Монитор", client: client)
+    }
+
+    private func setTalkback(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
+        guard let input = mixer.talkbackInput else { throw ToolError("У этого прибора нет talkback-микрофона.") }
+        let base = "\(Self.device)/inputs/\(input)"
+        var writes: [Write] = []
+        if let level = args["level_db"]?.doubleValue {
+            let value = clamp(level, -144, 12)
+            writes.append(Write(base + "/FaderLevel", .number(value), continuous: true, label: "уровень \(Self.db(value))"))
+        }
+        if let mute = args["mute"]?.boolValue { writes.append(Write(base + "/Mute", .bool(mute), label: mute ? "mute" : "unmute")) }
+        if case .object(let sends)? = args["sends"] {
+            let known = mixer.talkbackSends()
+            for (sendName, level) in sends {
+                guard let db = level.doubleValue else { throw ToolError("Посыл \(sendName): нужно число в dB") }
+                guard let send = known.first(where: { $0.name.lowercased() == sendName.lowercased() }) else {
+                    throw ToolError("Нет посыла \(sendName). Есть: \(known.map(\.name).joined(separator: ", "))")
+                }
+                let value = clamp(db, -144, 12)
+                writes.append(Write(base + "/sends/\(send.index)/Gain", .number(value), continuous: true, label: "посыл \(send.name) \(Self.db(value))"))
+            }
+        }
+        // TALK последним: сначала уровни, потом открываем микрофон.
+        if let talk = args["talk"]?.boolValue {
+            writes.append(Write(MixerState.talkbackOnPath, .bool(talk), label: "TALK \(talk ? "вкл" : "выкл")"))
+        }
+        return try await perform(writes, tool: "set_talkback", subject: "Talkback", client: client)
+    }
+
+    private func setInsertPrint(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
+        guard let raw = args["mode"]?.stringValue?.lowercased(), let mode = MixerState.InsertPrint(rawValue: raw), mode != .mixed else {
+            throw ToolError("mode: rec или mon")
+        }
+        let indices: [Int]
+        let subject: String
+        if args["channel"]?.stringValue?.lowercased() == "all" {
+            indices = mixer.insertPrintInputs
+            subject = "Все полосы"
+        } else {
+            let index = try channel(args)
+            guard mixer.insertPrint(index) != nil else { throw ToolError("У полосы \(mixer.inputName(index)) нет переключателя REC/MON.") }
+            indices = [index]
+            subject = mixer.inputName(index)
+        }
+        let label = mode == .rec ? "вставки REC (печатать в запись)" : "вставки MON (только мониторинг)"
+        var writes: [Write] = []
+        for index in indices {
+            for (half, path) in mixer.recordPreEffectsPaths(index).enumerated() {
+                writes.append(Write(path, .bool(mode == .mon), label: mixer.inputName(index) + (half == 0 ? "" : " R")))
+            }
+        }
+        _ = try await perform(writes, tool: "set_insert_print", subject: label, client: client)
+        return .object([
+            "ok": .bool(true),
+            "mode": .string(mode.rawValue),
+            "channels": .array(indices.map { .string(mixer.inputName($0)) }),
+        ])
     }
 
     private func setAux(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
@@ -619,10 +765,12 @@ public final class MixerToolbox {
             agent.record(AgentAction(client: client, tool: "set_plugin", summary: "\(plugin): отклонено", outcome: .refused(refusal)))
             throw ToolError(refusal)
         }
+        mixer.history.begin("ИИ: \(mixer.inputName(index)) · \(plugin)", source: .agent(client))
+        defer { mixer.history.end() }
         if !writes.isEmpty { _ = try await perform(writes, tool: "set_plugin", subject: mixer.inputName(index), client: client) }
         for item in parameterWrites {
             do {
-                try await mixer.writePluginParameter(item.path, normalized: item.value)
+                try await mixer.writePluginParameter(item.path, normalized: item.value, source: .agent(client))
             } catch {
                 agent.record(AgentAction(client: client, tool: "set_plugin", summary: "\(plugin): \(item.label)", outcome: .failed("\(error)")))
                 throw ToolError("Engine отклонил \(item.label): \(error)")
@@ -642,15 +790,23 @@ public final class MixerToolbox {
 
     private func setSetting(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
         guard let name = args["name"]?.stringValue, let raw = args["value"] else { throw ToolError("Нужны name и value") }
-        let path = "/" + name
-        guard ["MaxDelayComp", "ClipHold", "PeakHold", "PostFaderMetering", "SampleRate", "ClockSource"].contains(name) else {
+        guard Self.settingNames.contains(name) else {
             throw ToolError("Настройка \(name) не поддерживается")
         }
+        let device = Self.deviceSettings.first { $0.name == name }
+        let path = device?.path ?? "/" + name
+        guard mixer.has(path) else { throw ToolError("У этого прибора нет настройки \(name).") }
         var value = raw
         let choices = mixer.info(path)?.choiceValues ?? []
-        if name == "PostFaderMetering" {
+        if let device, let invert = device.boolInverted {
+            guard let flag = raw.boolValue else { throw ToolError("\(name): true/false") }
+            value = .bool(invert ? !flag : flag)
+        } else if name == "PostFaderMetering" {
             guard let flag = raw.boolValue else { throw ToolError("PostFaderMetering: true/false") }
             value = .bool(flag)
+        } else if name == "DeviceName" {
+            guard let text = raw.stringValue?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { throw ToolError("DeviceName: непустая строка") }
+            value = .string(text)
         } else if !choices.isEmpty {
             let match = choices.first { choice in
                 if let text = raw.stringValue { return choice.stringValue?.lowercased() == text.lowercased() }
@@ -661,11 +817,16 @@ public final class MixerToolbox {
             }
             value = match
         }
+        if name == "DigitalInput", value != mixer.value(path) {
+            try await approve(client: client, title: "Переключить цифровой вход на \(value.stringValue ?? "")?",
+                              detail: "Меняется набор входов Apollo и каналов драйвера: DAW увидит другое аудиоустройство.")
+        }
         if name == "SampleRate" || name == "ClockSource" {
             try await approve(client: client, title: "Сменить \(name) на \(value.stringValue ?? value.rendered())?",
                               detail: "Смена частоты или клока перезапускает звук во всех приложениях.")
         }
-        return try await perform([Write(path, value, label: "\(name) = \(value.stringValue ?? value.rendered())")],
+        let shown = device?.boolInverted == true ? raw : value
+        return try await perform([Write(path, value, label: "\(name) = \(shown.stringValue ?? shown.rendered())")],
                                  tool: "set_setting", subject: "Настройки", client: client)
     }
 
@@ -683,6 +844,25 @@ public final class MixerToolbox {
                                  tool: "set_property", subject: "Engine", client: client)
     }
 
+    static let settingNames = ["MaxDelayComp", "ClipHold", "PeakHold", "PostFaderMetering", "SampleRate", "ClockSource"]
+        + deviceSettings.map(\.name)
+
+    /// Настройки прибора для set_setting и снимка. `boolInverted`: bool-настройка, где `true` в Engine
+    /// означает обратное имени (Pad = пониженный уровень).
+    struct DeviceSetting {
+        let name: String
+        let path: String
+        var boolInverted: Bool?
+    }
+
+    static let deviceSettings = [
+        DeviceSetting(name: "DeviceName", path: "\(device)/DeviceName"),
+        DeviceSetting(name: "DigitalInput", path: "\(device)/TOSLink"),
+        DeviceSetting(name: "MonitorPlus20dBu", path: "\(device)/outputs/4/Pad", boolInverted: true),
+        DeviceSetting(name: "Line34Plus4dBu", path: "\(device)/outputs/6/Pad", boolInverted: true),
+        DeviceSetting(name: "Line2GainBypass", path: "\(device)/inputs/1/PGADisabledInLineMode", boolInverted: false),
+    ]
+
     // MARK: - Общая механика записи
 
     struct Write {
@@ -699,7 +879,7 @@ public final class MixerToolbox {
         }
     }
 
-    private func perform(_ writes: [Write], tool: String, subject: String, client: String) async throws -> JSONValue {
+    func perform(_ writes: [Write], tool: String, subject: String, client: String) async throws -> JSONValue {
         guard mixer.connection == .connected else { throw ToolError("Нет связи с UA Mixer Engine.") }
         guard !writes.isEmpty else { throw ToolError("Нечего менять: не передано ни одного параметра.") }
         let summary = "\(subject): " + writes.map(\.label).joined(separator: ", ")
@@ -707,9 +887,11 @@ public final class MixerToolbox {
             agent.record(AgentAction(client: client, tool: tool, summary: summary, outcome: .refused(refusal)))
             throw ToolError(refusal)
         }
+        mixer.history.begin("ИИ: \(summary)", source: .agent(client))
+        defer { mixer.history.end() }
         for write in writes {
             do {
-                try await mixer.write(write.path, write.value, continuous: write.continuous)
+                try await mixer.write(write.path, write.value, continuous: write.continuous, source: .agent(client))
             } catch {
                 agent.record(AgentAction(client: client, tool: tool, summary: summary, outcome: .failed("\(error)")), paths: [])
                 throw ToolError("Engine отклонил \(write.label): \(error)")
@@ -722,7 +904,7 @@ public final class MixerToolbox {
         ])
     }
 
-    private func approve(client: String, title: String, detail: String) async throws {
+    func approve(client: String, title: String, detail: String) async throws {
         if let refusal = agent.writeRefusal() { throw ToolError(refusal) }
         let approved = await agent.requestApproval(AgentApprovalRequest(client: client, title: title, detail: detail))
         guard approved else {
@@ -783,13 +965,13 @@ public final class MixerToolbox {
         value <= -95.5 ? "−∞ dB" : String(format: "%.1f dB", value)
     }
 
-    private func round(_ value: Double?, places: Int = 1) -> JSONValue {
+    func round(_ value: Double?, places: Int = 1) -> JSONValue {
         guard let value else { return .null }
         let factor = pow(10, Double(places))
         return .number((value * factor).rounded() / factor)
     }
 
-    private func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {
+    func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {
         min(high, max(low, value))
     }
 }

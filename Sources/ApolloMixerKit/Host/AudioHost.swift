@@ -45,6 +45,8 @@ public struct HostSettings: Codable, Equatable, Sendable {
 public final class AudioHost {
     public enum State: Equatable, Sendable {
         case stopped
+        /// Хост включён, но ни один плагин не работает: вход Apollo закрыт, к микрофону не обращаемся.
+        case idle
         case running
         case failed(String)
     }
@@ -66,6 +68,10 @@ public final class AudioHost {
     @ObservationIgnored private var graphChains: [UUID: RenderGraph.Chain] = [:]
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var autosaveTask: Task<Void, Never>?
+    /// Отложенное закрытие входа, когда работающих плагинов не осталось.
+    @ObservationIgnored private var closeTask: Task<Void, Never>?
+    /// Вход сейчас открывается (ждём ответ про доступ или AUHAL).
+    @ObservationIgnored private var opening = false
     @ObservationIgnored private let storeURL: URL
 
     public init(storeURL: URL = AudioHost.defaultStoreURL) {
@@ -81,7 +87,23 @@ public final class AudioHost {
     }
 
     public var chains: [HostChainConfig] { settings.chains }
+    /// Вход Apollo открыт и звук идёт через цепочки.
     public var isRunning: Bool { state == .running }
+    /// Хост включён (переключатель). Вход при этом может быть закрыт, если обрабатывать нечего.
+    public var isEnabled: Bool { settings.running }
+
+    /// Нужен ли сейчас вход Apollo: есть включённая цепочка хотя бы с одним плагином не в байпасе.
+    /// Пустые цепочки и цепочки, где всё в байпасе, звук не меняют, поэтому вход (а с ним и доступ
+    /// к микрофону) не держим.
+    public var needsInput: Bool {
+        settings.running && settings.chains.contains { chain in
+            chain.enabled && chain.plugins.contains { !$0.bypass && units[$0.id] != nil }
+        }
+    }
+
+    /// Через сколько закрывать вход, когда он перестал быть нужен: быстрый байпас туда-обратно
+    /// не должен дёргать устройство.
+    public var closeDelay: Duration = .seconds(2)
 
     public func unit(for pluginID: UUID) -> AVAudioUnit? { units[pluginID] }
 
@@ -108,47 +130,29 @@ public final class AudioHost {
 
     // MARK: - Запуск
 
-    /// Включает звук хоста. Нужен доступ к микрофону: macOS спросит один раз.
+    /// Включает хост. Плагины создаются сразу (для этого вход не нужен), а вход Apollo
+    /// открывается, только когда есть хотя бы один работающий плагин.
     public func start() async {
-        guard state != .running else { return }
+        guard !isEnabled || state == .stopped || isFailed else { return }
         guard let apollo = AudioDevices.apollo() else {
             state = .failed("Apollo не найден среди аудиоустройств")
             return
         }
-        guard await Self.requestInputAccess() else {
-            state = .failed("Нет доступа к входам: Системные настройки → Конфиденциальность → Микрофон → Apollo Mixer")
-            return
-        }
-        device = apollo
-        let io = HALIO(device: apollo)
-        do {
-            try io.start(bufferFrames: settings.bufferFrames)
-        } catch {
-            state = .failed("Не удалось открыть Apollo: \(error)")
-            return
-        }
-        self.io = io
         device = AudioDevices.info(apollo.id) ?? apollo
-        state = .running
         settings.running = true
         persist()
+        if !isRunning { state = .idle }
         for chain in settings.chains {
             for plugin in chain.plugins where units[plugin.id] == nil {
                 await instantiate(plugin)
             }
         }
-        rebuild()
-        startMeters()
+        await updateInput()
     }
 
     public func stop(remember: Bool = true) {
         captureStates()
-        io?.setGraph(nil)
-        io?.stop()
-        io = nil
-        graphChains.removeAll()
-        meterTask?.cancel()
-        meterTask = nil
+        closeInput()
         state = .stopped
         if remember {
             settings.running = false
@@ -159,10 +163,88 @@ public final class AudioHost {
     public func setBufferFrames(_ frames: Int) async {
         settings.bufferFrames = frames
         persist()
-        if isRunning {
-            stop(remember: false)
-            await start()
+        if io != nil {
+            closeInput()
+            await updateInput()
         }
+    }
+
+    private var isFailed: Bool {
+        if case .failed = state { return true }
+        return false
+    }
+
+    /// Открывает или закрывает вход по `needsInput`. Звать после любого изменения цепочек и байпаса.
+    public func updateInput() async {
+        guard isEnabled else { return }
+        if needsInput {
+            closeTask?.cancel()
+            closeTask = nil
+            if io == nil { await openInput() } else { rebuild() }
+        } else if io != nil {
+            rebuild()
+            scheduleClose()
+        } else if !isFailed {
+            state = .idle
+        }
+    }
+
+    private func openInput() async {
+        guard !opening, io == nil else { return }
+        opening = true
+        defer { opening = false }
+        guard let apollo = AudioDevices.apollo() else {
+            state = .failed("Apollo не найден среди аудиоустройств")
+            return
+        }
+        guard await Self.requestInputAccess() else {
+            state = .failed("Нет доступа к входам: Системные настройки → Конфиденциальность → Микрофон → Apollo Mixer")
+            return
+        }
+        // Пока ждали ответ, всё могли выключить.
+        guard needsInput else {
+            state = .idle
+            return
+        }
+        let io = HALIO(device: apollo)
+        do {
+            try io.start(bufferFrames: settings.bufferFrames)
+        } catch {
+            state = .failed("Не удалось открыть Apollo: \(error)")
+            return
+        }
+        self.io = io
+        device = AudioDevices.info(apollo.id) ?? apollo
+        state = .running
+        rebuild()
+        startMeters()
+    }
+
+    private func scheduleClose() {
+        guard closeTask == nil else { return }
+        let delay = closeDelay
+        closeTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.closeTask = nil
+            guard !self.needsInput, self.io != nil else { return }
+            self.captureStates()
+            self.closeInput()
+            if self.isEnabled { self.state = .idle }
+        }
+    }
+
+    private func closeInput() {
+        closeTask?.cancel()
+        closeTask = nil
+        io?.setGraph(nil)
+        io?.stop()
+        io = nil
+        graphChains.removeAll()
+        peaks = [:]
+        load = 0
+        meterTask?.cancel()
+        meterTask = nil
     }
 
     static func requestInputAccess() async -> Bool {
@@ -210,9 +292,9 @@ public final class AudioHost {
         let insertAt = min(position ?? settings.chains[index].plugins.count, settings.chains[index].plugins.count)
         settings.chains[index].plugins.insert(slot, at: insertAt)
         persist()
-        if isRunning {
+        if isEnabled {
             await instantiate(slot)
-            rebuild()
+            await updateInput()
         }
         return slot.id
     }
@@ -245,6 +327,7 @@ public final class AudioHost {
         // Байпас — флаг, который аудиопоток читает сам: граф не пересобирается.
         bypassFlags[pluginID]?.pointee = bypass
         persist()
+        Task { await updateInput() }
     }
 
     public func plugin(_ pluginID: UUID) -> (chain: HostChainConfig, slot: HostPluginSlot)? {
@@ -265,6 +348,69 @@ public final class AudioHost {
             }
         }
         persist()
+    }
+
+    /// Цепочки со свежими состояниями плагинов — для снимка сессии.
+    public func snapshotChains() -> [HostChainConfig] {
+        captureStates()
+        return settings.chains
+    }
+
+    /// Приводит цепочки к сохранённым в сессии. Если состав тот же (цепочки, плагины, каналы),
+    /// плагины не пересоздаются: меняются только их состояния, байпас и усиление.
+    /// Возвращает число изменённых цепочек/плагинов.
+    @discardableResult
+    public func restoreChains(_ target: [HostChainConfig]) async -> Int {
+        captureStates()
+        func layout(_ chains: [HostChainConfig]) -> [[String]] {
+            chains.map { [$0.id.uuidString, "\($0.inputs)", "\($0.outputs)"] + $0.plugins.map { "\($0.id)|\($0.codes)" } }
+        }
+        var changes = 0
+        if layout(settings.chains) == layout(target) {
+            for (chainIndex, chain) in target.enumerated() {
+                let current = settings.chains[chainIndex]
+                if current.name != chain.name || current.enabled != chain.enabled || current.gainDB != chain.gainDB {
+                    settings.chains[chainIndex].name = chain.name
+                    settings.chains[chainIndex].enabled = chain.enabled
+                    settings.chains[chainIndex].gainDB = chain.gainDB
+                    changes += 1
+                }
+                for (slotIndex, slot) in chain.plugins.enumerated() {
+                    let old = current.plugins[slotIndex]
+                    if old.bypass != slot.bypass {
+                        settings.chains[chainIndex].plugins[slotIndex].bypass = slot.bypass
+                        bypassFlags[slot.id]?.pointee = slot.bypass
+                        changes += 1
+                    }
+                    if let data = slot.state, data != old.state {
+                        settings.chains[chainIndex].plugins[slotIndex].state = data
+                        if let state = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+                            units[slot.id]?.auAudioUnit.fullState = state
+                        }
+                        changes += 1
+                    }
+                }
+            }
+            if changes > 0 { changed() }
+            return changes
+        }
+        // Состав другой: старые плагины освобождаются, новые создаются из сохранённых состояний.
+        for chain in settings.chains {
+            for plugin in chain.plugins { release(plugin.id) }
+        }
+        settings.chains = target
+        changes = max(1, target.count)
+        persist()
+        if isRunning {
+            for chain in target {
+                for plugin in chain.plugins { await instantiate(plugin) }
+            }
+        } else if !target.isEmpty {
+            await start()
+            return changes
+        }
+        rebuild()
+        return changes
     }
 
     // MARK: - Внутреннее
@@ -329,6 +475,7 @@ public final class AudioHost {
     private func changed() {
         persist()
         rebuild()
+        Task { await updateInput() }
     }
 
     /// Собирает граф из настроек и созданных плагинов и подменяет его в аудиопотоке.
@@ -343,7 +490,7 @@ public final class AudioHost {
                 guard au.renderResourcesAllocated else { return nil }
                 let inputChannels = au.inputBusses.count > 0 ? Int(au.inputBusses[0].format.channelCount) : 0
                 let outputChannels = Int(au.outputBusses[0].format.channelCount)
-                return RenderGraph.Stage(render: au.renderBlock, inputChannels: max(1, inputChannels), outputChannels: max(1, min(2, outputChannels)), bypass: flag)
+                return RenderGraph.Stage(unit: unit.audioUnit, hasInput: au.inputBusses.count > 0, inputChannels: max(1, inputChannels), outputChannels: max(1, min(2, outputChannels)), bypass: flag)
             }
             let chain = RenderGraph.Chain(inputs: config.inputs, outputs: config.outputs, stages: stages, gain: Float(pow(10, config.gainDB / 20)))
             built.append(chain)

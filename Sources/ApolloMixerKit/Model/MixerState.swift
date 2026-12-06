@@ -69,14 +69,19 @@ public final class MixerState {
     public let meters = MeterState()
     /// ИИ-управление: доступ, журнал, подсветка того, что менял ИИ.
     public let agent = AgentControl()
+    /// Цвета полос: в Engine для них поля нет, хранятся локально.
+    public let looks: StripLooks
+    /// История отмены (⌘Z/⇧⌘Z) для записей человека и ИИ. Эхо Engine и чужие изменения сюда не попадают.
+    public var history = MixerHistory()
 
     @ObservationIgnored public let session: EngineSession
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var meterTimer: Task<Void, Never>?
     @ObservationIgnored private var subscribed: [(path: String, recursive: Bool)] = []
 
-    public init(session: EngineSession = EngineSession()) {
+    public init(session: EngineSession = EngineSession(), looks: StripLooks = StripLooks()) {
         self.session = session
+        self.looks = looks
     }
 
     // MARK: - Чтение
@@ -119,6 +124,23 @@ public final class MixerState {
         }
         return result
     }
+
+    /// Свойство, где Engine хранит имя полосы: у стереопары — `StereoName`, иначе `Name`.
+    public func inputNamePath(_ index: Int) -> String {
+        let base = "/devices/0/inputs/\(index)"
+        return bool(base + "/Stereo") ? base + "/StereoName" : base + "/Name"
+    }
+
+    /// Переименование полосы. Пустое имя — вернуть заводское (`default` из Engine).
+    public func renameInput(_ index: Int, to name: String) {
+        let path = inputNamePath(index)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value: JSONValue = trimmed.isEmpty ? (info(path)?.defaultValue ?? .string(inputName(index))) : .string(trimmed)
+        set(path, value)
+    }
+
+    /// Скрыта ли полоса (`ChannelHidden` в Engine, его же читает Console).
+    public func isHidden(_ index: Int) -> Bool { bool("/devices/0/inputs/\(index)/ChannelHidden") }
 
     /// Имя полосы так, как его видит пользователь: для стереопары — `StereoName`.
     public func inputName(_ index: Int) -> String {
@@ -165,7 +187,11 @@ public final class MixerState {
     public static let rootSettings = [
         "SampleRate", "ClockSource", "ClockLocked", "MaxDelayComp", "ClipHold", "PeakHold",
         "PostFaderMetering", "TotalDSPLoad", "TotalPGMLoad", "Version", "AudioStreaming",
+        "TalkbackOn",
     ]
+
+    /// Настройки прибора на `/devices/0`: сам узел рекурсивно не подписан.
+    public static let deviceSettings = ["DeviceName", "TOSLink"]
 
     private func loadAndSubscribe() async throws {
         let device = try await session.get("/devices/0")
@@ -186,9 +212,16 @@ public final class MixerState {
             try await session.subscribe(node, recursive: true)
             subscribed.append((node, true))
         }
+        // Свойства самого прибора (AltMonSelection, HP1SendPostFader…): подписка на узел без детей.
+        try await session.subscribe("/devices/0")
+        subscribed.append(("/devices/0", false))
         for name in Self.rootSettings {
             try await session.subscribe("/\(name)/value")
             subscribed.append(("/\(name)/value", false))
+        }
+        for name in Self.deviceSettings {
+            try await session.subscribe("/devices/0/\(name)/value")
+            subscribed.append(("/devices/0/\(name)/value", false))
         }
     }
 
@@ -246,6 +279,9 @@ public final class MixerState {
         }
     }
 
+    /// Локальное оптимистичное обновление без записи в Engine (запись делает вызывающий).
+    func applyLocal(_ path: String, _ value: JSONValue) { apply(path, value) }
+
     static func isMeter(_ path: String) -> Bool {
         path.contains("/meters/") || path == "/MeterPulse"
     }
@@ -288,6 +324,7 @@ public final class MixerState {
 
     /// Запись свойства с оптимистичным локальным обновлением.
     public func set(_ path: String, _ value: JSONValue, continuous: Bool = false) {
+        remember(path, value, source: .user)
         apply(path, value)
         enqueue(path) { try await $0.set(path, value, continuous: continuous) }
     }
@@ -299,6 +336,7 @@ public final class MixerState {
     }
 
     public func setParameterValue(_ parameterPath: String, normalized: Double) {
+        remember(parameterPath + "/NormalizedValue", .number(normalized), source: .user)
         apply(parameterPath + "/NormalizedValue", .number(normalized))
         enqueue(parameterPath) { try await $0.setParameterValue(parameterPath, normalized: normalized) }
     }
@@ -308,12 +346,14 @@ public final class MixerState {
     }
 
     /// Запись, которая ждёт отправки и возвращает ошибку. Для MCP: ИИ должен знать, прошло ли.
-    public func write(_ path: String, _ value: JSONValue, continuous: Bool = false) async throws {
+    public func write(_ path: String, _ value: JSONValue, continuous: Bool = false, source: WriteSource = .agent("ИИ")) async throws {
+        remember(path, value, source: source)
         apply(path, value)
         try await session.set(path, value, continuous: continuous)
     }
 
-    public func writePluginParameter(_ parameterPath: String, normalized: Double) async throws {
+    public func writePluginParameter(_ parameterPath: String, normalized: Double, source: WriteSource = .agent("ИИ")) async throws {
+        remember(parameterPath + "/NormalizedValue", .number(normalized), source: source)
         apply(parameterPath + "/NormalizedValue", .number(normalized))
         try await session.setPluginParameter(parameterPath, normalized: normalized)
     }
@@ -336,7 +376,47 @@ public final class MixerState {
 
     /// Разовая запись параметра (клик по варианту, ввод значения): касание вокруг одной записи.
     public func setPluginParameter(_ parameterPath: String, normalized: Double) {
+        remember(parameterPath + "/NormalizedValue", .number(normalized), source: .user)
         apply(parameterPath + "/NormalizedValue", .number(normalized))
         enqueue(parameterPath) { try await $0.setPluginParameter(parameterPath, normalized: normalized) }
+    }
+
+    // MARK: - История
+
+    /// Кладёт запись в историю. Пишутся только свойства устройства: общие настройки (частота, клок)
+    /// отменять ⌘Z опасно. При смене плагина в «до» попадают параметры и питание старого плагина,
+    /// чтобы отмена вернула его целиком.
+    func remember(_ path: String, _ value: JSONValue, source: WriteSource) {
+        guard path.hasPrefix("/devices/"), !history.isSuspended else { return }
+        var before: [String: JSONValue] = [:]
+        if let old = properties[path]?.value { before[path] = old }
+        if path.hasSuffix("/EffectName"), !SnapshotDiff.same(properties[path]?.value, value) {
+            let node = String(path.dropLast("/EffectName".count))
+            if let power = properties[node + "/Power"]?.value { before[node + "/Power"] = power }
+            let prefix = node + "/parameters/"
+            for (key, info) in properties where key.hasPrefix(prefix) && key.hasSuffix("/NormalizedValue") {
+                before[key] = info.value
+            }
+        }
+        history.record(label: historyLabel(path), before: before, after: [path: value], source: source)
+    }
+
+    /// «ANALOG 1 · FaderLevel» — подпись шага для меню «Отменить».
+    public func historyLabel(_ path: String) -> String {
+        let parts = path.split(separator: "/").map(String.init)
+        var subject = ""
+        if parts.count > 3, let index = Int(parts[3]) {
+            switch parts[2] {
+            case "inputs": subject = inputName(index)
+            case "auxs": subject = string("/devices/0/auxs/\(index)/Name") ?? "AUX \(index + 1)"
+            case "outputs": subject = string("/devices/0/outputs/\(index)/Name") ?? "выход \(index + 1)"
+            default: break
+            }
+        }
+        var property = parts.last ?? path
+        if SnapshotScope.isParameter(path), parts.count >= 2 {
+            property = string(SnapshotScope.parameterPath(path) + "/Name") ?? "параметр"
+        }
+        return subject.isEmpty ? property : "\(subject) · \(property)"
     }
 }

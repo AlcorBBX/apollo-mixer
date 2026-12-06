@@ -70,3 +70,21 @@ import Testing
     #expect(try tools.chain(["chain": .string("analog 2")]).id == id)
     #expect(throws: ToolError.self) { try tools.chain(["chain": .string("nope")]) }
 }
+
+/// Вход Apollo (микрофон для macOS) не нужен, пока нет ни одного работающего плагина.
+@MainActor @Test func inputIsNotNeededWithoutActivePlugins() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("host-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let host = AudioHost(storeURL: url)
+    #expect(!host.needsInput)
+    let chain = host.addChain(name: "Гитара", inputs: [0], outputs: [4, 5])
+    // Пустая цепочка: обрабатывать нечего.
+    #expect(!host.needsInput)
+    host.updateChain(chain) {
+        $0.plugins.append(HostPluginSlot(name: "Fake", vendor: "Test", codes: [1, 2, 3], bypass: true))
+    }
+    // Плагин в байпасе и хост выключен.
+    #expect(!host.needsInput)
+    #expect(host.state == .stopped)
+    #expect(!host.isEnabled)
+}

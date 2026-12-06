@@ -8,9 +8,12 @@ public struct PropertyInfo: Sendable, Equatable {
     public var max: Double?
     public var choices: [JSONValue]?
     public var readonly: Bool
+    /// Значение по умолчанию из Engine (`default`): у имени полосы это заводское имя.
+    public var defaultValue: JSONValue?
 
-    public init(value: JSONValue, type: String? = nil, min: Double? = nil, max: Double? = nil, choices: [JSONValue]? = nil, readonly: Bool = false) {
+    public init(value: JSONValue, type: String? = nil, min: Double? = nil, max: Double? = nil, choices: [JSONValue]? = nil, readonly: Bool = false, defaultValue: JSONValue? = nil) {
         self.value = value
+        self.defaultValue = defaultValue
         self.type = type
         self.min = min
         self.max = max
@@ -63,7 +66,8 @@ public enum PropertyTree {
                     min: meta["min"]?.doubleValue,
                     max: meta["max"]?.doubleValue,
                     choices: meta["values"]?.arrayValue,
-                    readonly: meta["readonly"]?.boolValue ?? false
+                    readonly: meta["readonly"]?.boolValue ?? false,
+                    defaultValue: meta["default"]
                 )
             }
         }

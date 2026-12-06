@@ -11,11 +11,20 @@ final class AppModel {
     let catalog = PluginCatalog()
     let updates = UpdateManager()
     let host = AudioHost()
+    /// Сессии, сцены, A/B, пресеты.
+    let sessions: SessionManager
     @ObservationIgnored let mcp: MCPServer
     @ObservationIgnored private let toolbox: MixerToolbox
     @ObservationIgnored private let hostTools: HostToolbox
+    @ObservationIgnored private let sessionTools: SessionToolbox
     /// Просьба открыть окно плагина (от ИИ). Главное окно ловит и вызывает openWindow.
     var pluginWindowRequest: String?
+    /// Выбранная полоса (путь Engine, `/devices/0/inputs/3`) — к ней относятся горячие клавиши.
+    var selectedStrip: String?
+    /// Полоса, у которой сейчас открыто поле переименования.
+    var renamingStrip: String?
+    /// Показывать полосы, скрытые через `ChannelHidden`.
+    var showHiddenStrips = false
 
     enum ServerState: Equatable {
         case stopped
@@ -33,13 +42,55 @@ final class AppModel {
         mcp = MCPServer(version: updates.current.version)
         toolbox = MixerToolbox(mixer: mixer, catalog: catalog)
         hostTools = HostToolbox(host: host, mixer: mixer, catalog: catalog)
+        sessions = SessionManager(mixer: mixer, host: host)
+        sessionTools = SessionToolbox(sessions: sessions, channels: toolbox)
         toolbox.register(on: mcp)
         toolbox.openPluginWindow = { [weak self] path in self?.pluginWindowRequest = path }
         hostTools.register(on: mcp)
+        sessionTools.register(on: mcp)
         hostTools.openPluginWindow = { [weak self] id in
             guard let self else { return }
             HostPluginWindows.shared.open(id, host: self.host)
         }
+    }
+
+    // MARK: - Полосы
+
+    /// Входы, которые видны в микшере сейчас.
+    var shownInputs: [Int] {
+        mixer.visibleInputs.filter { showHiddenStrips || !mixer.isHidden($0) }
+    }
+
+    /// Порядок полос слева направо: входы, затем AUX. Для ⌥⌘← / ⌥⌘→.
+    var stripOrder: [String] {
+        shownInputs.map { "/devices/0/inputs/\($0)" } + mixer.childIndices(of: "/devices/0/auxs").map { "/devices/0/auxs/\($0)" }
+    }
+
+    func selectStrip(offset: Int) {
+        let order = stripOrder
+        guard !order.isEmpty else { return }
+        guard let current = selectedStrip, let position = order.firstIndex(of: current) else {
+            selectedStrip = offset >= 0 ? order.first : order.last
+            return
+        }
+        selectedStrip = order[min(order.count - 1, max(0, position + offset))]
+    }
+
+    func toggleOnSelected(_ property: String) {
+        guard let strip = selectedStrip, mixer.has(strip + "/" + property) else { return }
+        mixer.set(strip + "/" + property, .bool(!mixer.bool(strip + "/" + property)), continuous: true)
+    }
+
+    func hideSelected() {
+        guard let strip = selectedStrip, mixer.has(strip + "/ChannelHidden") else { return }
+        let hidden = !mixer.bool(strip + "/ChannelHidden")
+        mixer.set(strip + "/ChannelHidden", .bool(hidden))
+        if hidden, !showHiddenStrips { selectedStrip = nil }
+    }
+
+    func toggleMonitor(_ property: String) {
+        let path = "/devices/0/outputs/4/" + property
+        mixer.set(path, .bool(!mixer.bool(path)))
     }
 
     var bridgePath: String {

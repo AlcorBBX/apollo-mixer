@@ -16,10 +16,7 @@ struct InputStrip: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(stereo ? (mixer.string(base + "/StereoName") ?? "") : (mixer.string(base + "/Name") ?? "IN \(index + 1)"))
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
+            StripHeader(base: base, namePath: mixer.inputNamePath(index), fallback: "IN \(index + 1)")
 
             if mixer.has(preamp + "/Gain") {
                 preampSection
@@ -27,7 +24,7 @@ struct InputStrip: View {
                 Spacer().frame(height: 4)
             }
 
-            InsertList(base: base)
+            InsertList(base: base, printIndex: index)
 
             Divider().overlay(Color.white.opacity(0.06))
 
@@ -51,7 +48,7 @@ struct InputStrip: View {
         }
         .padding(8)
         .frame(width: 104)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.strip))
+        .stripChrome(base)
         .agentTouch(base + "/")
         .alert("Включить фантомное питание 48V?", isPresented: $confirmPhantom) {
             Button("Включить", role: .destructive) { mixer.set(preamp + "/48V", .bool(true)) }
@@ -98,12 +95,14 @@ struct InputStrip: View {
                     }
                 }
 
-            Knob(value: mixer.double(preamp + "/GainTapered") ?? 0) { v in
+            Knob(value: mixer.double(preamp + "/GainTapered") ?? 0,
+                 resetValue: mixer.info(preamp + "/GainTapered")?.defaultValue?.doubleValue) { v in
                 mixer.set(preamp + "/GainTapered", .number(v), continuous: true)
             }
-            Text(gainText)
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(Theme.text)
+            .help("Gain. Двойной клик или ⌥-клик — по умолчанию")
+            EditableValue(text: gainText) { db in
+                mixer.set(preamp + "/Gain", .number(mixer.clamped(preamp + "/Gain", db).rounded()), continuous: true)
+            }
 
             HStack(spacing: 4) {
                 ChipToggle(title: line ? "LINE" : "MIC", isOn: line, tint: Theme.power) {
@@ -155,13 +154,40 @@ struct InputStrip: View {
 struct InsertList: View {
     let base: String
     var slots = 4
+    /// Индекс входа для переключателя REC/MON. У AUX его нет.
+    var printIndex: Int?
 
     var body: some View {
         VStack(spacing: 3) {
-            SectionLabel(text: "INSERTS")
+            HStack(spacing: 4) {
+                SectionLabel(text: "INSERTS")
+                if let printIndex { InsertPrintToggle(index: printIndex) }
+            }
             ForEach(0..<slots, id: \.self) { slot in
                 InsertSlotRow(path: "\(base)/effects/\(slot)")
             }
+        }
+    }
+}
+
+/// REC/MON вставок полосы: печатать плагины в запись или только в мониторинг.
+struct InsertPrintToggle: View {
+    @Environment(MixerState.self) private var mixer
+    let index: Int
+
+    var body: some View {
+        if let mode = mixer.insertPrint(index) {
+            let rec = mode == .rec
+            Text(rec ? "REC" : "MON")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(rec ? Color.black : Theme.label)
+                .padding(.horizontal, 4)
+                .frame(height: 14)
+                .background(RoundedRectangle(cornerRadius: 3).fill(rec ? Theme.danger : Theme.well))
+                .contentShape(Rectangle())
+                .onTapGesture { mixer.setInsertPrint(index, rec ? .mon : .rec) }
+                .help(rec ? "REC: вставки печатаются в запись. Клик — только мониторинг (MON)"
+                          : "MON: вставки только в мониторинге, в запись идёт сухой сигнал. Клик — печатать (REC)")
         }
     }
 }
@@ -235,14 +261,16 @@ struct FaderWithMeters: View {
                     mixer.set(base + "/\(levelName)Tapered", .number(v), continuous: true)
                 }
                 .frame(width: 34)
+                .help("Двойной клик или ⌥-клик — 0 dB")
                 HStack(spacing: 2) {
                     ForEach(meterPaths, id: \.self) { MeterBar(meterPath: $0) }
                 }
             }
             .frame(minHeight: 160, maxHeight: .infinity)
-            Text(formatDB(mixer.double(base + "/\(levelName)")))
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(Theme.text)
+            EditableValue(text: formatDB(mixer.double(base + "/\(levelName)"))) { db in
+                let path = base + "/\(levelName)"
+                mixer.set(path, .number(mixer.clamped(path, db).rounded(toPlaces: 1)), continuous: true)
+            }
         }
     }
 }
@@ -255,9 +283,7 @@ struct AuxStrip: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(mixer.string(base + "/Name") ?? "AUX \(index + 1)")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Theme.text)
+            StripHeader(base: base, namePath: base + "/Name", fallback: "AUX \(index + 1)")
             InsertList(base: base)
             HStack(spacing: 4) {
                 let post = mixer.bool(base + "/SendPostFader")
@@ -277,8 +303,82 @@ struct AuxStrip: View {
         }
         .padding(8)
         .frame(width: 104)
+        .stripChrome(base, fill: Theme.strip.opacity(0.85))
+        .agentTouch(base + "/")
+    }
+}
+
+/// Полоса встроенного talkback-микрофона: TALK, уровень и посылы (куда идёт talkback).
+struct TalkbackStrip: View {
+    @Environment(MixerState.self) private var mixer
+    let index: Int
+    private var base: String { "/devices/0/inputs/\(index)" }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("TALKBACK")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Theme.text)
+            TalkButton()
+            SectionLabel(text: "ПОСЫЛЫ")
+            ForEach(mixer.talkbackSends(), id: \.index) { send in
+                let path = base + "/sends/\(send.index)"
+                VStack(spacing: 1) {
+                    Knob(value: mixer.double(path + "/GainTapered") ?? 0, size: 26, resetValue: 0.7818182110786438) { v in
+                        mixer.set(path + "/GainTapered", .number(v), continuous: true)
+                    }
+                    Text("\(send.name) \(formatDB(mixer.double(path + "/Gain")))")
+                        .font(.system(size: 8).monospacedDigit())
+                        .foregroundStyle(Theme.label)
+                        .lineLimit(1)
+                }
+                .help("Посыл talkback в \(send.name)")
+            }
+            ChipToggle(title: "M", isOn: mixer.bool(base + "/Mute"), tint: Theme.danger) {
+                mixer.set(base + "/Mute", .bool(!mixer.bool(base + "/Mute")))
+            }
+            FaderWithMeters(base: base, meterPaths: [])
+                .help("Уровень talkback")
+        }
+        .padding(8)
+        .frame(width: 104)
         .background(RoundedRectangle(cornerRadius: 6).fill(Theme.strip.opacity(0.85)))
         .agentTouch(base + "/")
+    }
+}
+
+/// Кнопка TALK: короткий клик — защёлка, удержание — пока держишь.
+struct TalkButton: View {
+    @Environment(MixerState.self) private var mixer
+    /// Порог удержания: дольше — кнопка работает как «нажми и говори».
+    static let holdThreshold: TimeInterval = 0.4
+    @State private var pressStart: Date?
+    @State private var wasOnAtPress = false
+
+    var body: some View {
+        let on = mixer.talkbackOn
+        Text("TALK")
+            .font(.system(size: 12, weight: .heavy))
+            .foregroundStyle(on ? Color.black : Theme.text)
+            .frame(maxWidth: .infinity, minHeight: 34)
+            .background(RoundedRectangle(cornerRadius: 5).fill(on ? Theme.accent : Theme.well))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.white.opacity(on ? 0 : 0.15)))
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard pressStart == nil else { return }
+                        pressStart = Date()
+                        wasOnAtPress = on
+                        if !on { mixer.setTalkback(true) }
+                    }
+                    .onEnded { _ in
+                        let held = Date().timeIntervalSince(pressStart ?? Date())
+                        pressStart = nil
+                        if wasOnAtPress || held >= Self.holdThreshold { mixer.setTalkback(false) }
+                    }
+            )
+            .help("Клик — включить и оставить, ещё клик — выключить. Удержание — talkback, пока держишь. Мониторы на это время приглушаются (DIM).")
     }
 }
 
@@ -303,9 +403,13 @@ struct MonitorSection: View {
             Knob(value: mixer.double(base + "/CRMonitorLevelTapered") ?? 0, size: 64) { v in
                 mixer.set(base + "/CRMonitorLevelTapered", .number(v), continuous: true)
             }
-            Text(formatDB(mixer.double(base + "/CRMonitorLevel")) + " dB")
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .foregroundStyle(Theme.text)
+            EditableValue(text: formatDB(mixer.double(base + "/CRMonitorLevel")) + " dB",
+                          font: .system(size: 12, weight: .semibold).monospacedDigit()) { db in
+                // Ввод с клавиатуры не поднимает мониторы резко: не выше текущего + 10 dB.
+                let current = mixer.double(base + "/CRMonitorLevel") ?? -96
+                let value = min(mixer.clamped(base + "/CRMonitorLevel", db), max(current + 10, -30))
+                mixer.set(base + "/CRMonitorLevel", .number(value.rounded(toPlaces: 1)), continuous: true)
+            }
 
             HStack(spacing: 4) {
                 ChipToggle(title: "DIM", isOn: mixer.bool(base + "/DimOn"), tint: Theme.solo) {
@@ -318,9 +422,21 @@ struct MonitorSection: View {
             ChipToggle(title: "MONO", isOn: mixer.bool(base + "/MixToMono")) {
                 mixer.set(base + "/MixToMono", .bool(!mixer.bool(base + "/MixToMono")))
             }
+            AltMonitorControl()
 
             Divider().overlay(Color.white.opacity(0.06))
             SectionLabel(text: "HEADPHONES")
+            if let hp = mixer.outputMixes.first {
+                let source = mixer.source(of: hp)
+                HStack(spacing: 4) {
+                    ForEach(OutputMixSource.allCases, id: \.self) { option in
+                        ChipToggle(title: option.title, isOn: source == option, tint: option == .cue ? Theme.power : Theme.accent) {
+                            mixer.set(hp.outputPath + "/MixInSource", .string(option.rawValue))
+                        }
+                    }
+                }
+                .help("Наушники слушают основной микс (MIX) или свой микс (CUE, вкладка \(hp.name))")
+            }
             ChipToggle(title: "HP MONO", isOn: mixer.bool("/devices/0/outputs/0/MixToMono")) {
                 mixer.set("/devices/0/outputs/0/MixToMono", .bool(!mixer.bool("/devices/0/outputs/0/MixToMono")))
             }
@@ -336,9 +452,196 @@ struct MonitorSection: View {
     }
 }
 
+extension MixerState {
+    /// Значение в пределах `min`…`max` свойства из Engine.
+    func clamped(_ path: String, _ value: Double) -> Double {
+        let info = info(path)
+        return min(info?.max ?? .infinity, max(info?.min ?? -.infinity, value))
+    }
+}
+
 extension Double {
     func rounded(toPlaces places: Int) -> Double {
         let scale = pow(10, Double(places))
         return (self * scale).rounded() / scale
+    }
+}
+
+// MARK: - Имя, цвет, выбор полосы
+
+extension Theme {
+    static func color(_ color: StripColor) -> Color {
+        switch color {
+        case .red: Color(red: 0.90, green: 0.32, blue: 0.30)
+        case .orange: Color(red: 0.96, green: 0.58, blue: 0.22)
+        case .yellow: Color(red: 0.95, green: 0.83, blue: 0.27)
+        case .green: Color(red: 0.40, green: 0.80, blue: 0.40)
+        case .teal: Color(red: 0.25, green: 0.78, blue: 0.75)
+        case .blue: Color(red: 0.35, green: 0.55, blue: 0.95)
+        case .purple: Color(red: 0.65, green: 0.45, blue: 0.92)
+        case .pink: Color(red: 0.93, green: 0.45, blue: 0.70)
+        }
+    }
+}
+
+/// Шапка полосы: цветная планка и имя. Клик — выбрать полосу, двойной клик — переименовать,
+/// правый клик — имя, цвет, скрытие. Имя пишется в Engine (его же показывает Console),
+/// цвет хранится локально.
+struct StripHeader: View {
+    @Environment(AppModel.self) private var app
+    let base: String
+    let namePath: String
+    let fallback: String
+
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let mixer = app.mixer
+        let name = mixer.string(namePath) ?? fallback
+        let color = mixer.looks.color(of: base)
+        let renaming = app.renamingStrip == base
+        VStack(spacing: 4) {
+            Capsule()
+                .fill(color.map(Theme.color) ?? Color.white.opacity(0.08))
+                .frame(height: 3)
+            if renaming {
+                TextField("", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, weight: .bold))
+                    .multilineTextAlignment(.center)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(Theme.well))
+                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.accent.opacity(0.7)))
+                    .focused($focused)
+                    .onAppear {
+                        draft = name
+                        focused = true
+                    }
+                    .onSubmit { commit() }
+                    .onExitCommand { app.renamingStrip = nil }
+                    .onChange(of: focused) { _, now in if !now, app.renamingStrip == base { commit() } }
+            } else {
+                Text(name)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        app.selectedStrip = base
+                        app.renamingStrip = base
+                    }
+                    .onTapGesture { app.selectedStrip = base }
+                    .help("\(name) — клик: выбрать, двойной клик: переименовать")
+            }
+        }
+        .contextMenu { StripMenu(base: base, namePath: namePath, fallback: fallback) }
+    }
+
+    private func commit() {
+        guard app.renamingStrip == base else { return }
+        app.renamingStrip = nil
+        let current = app.mixer.string(namePath) ?? fallback
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != current else { return }
+        rename(trimmed)
+    }
+
+    private func rename(_ text: String) {
+        StripMenu.rename(app.mixer, base: base, namePath: namePath, fallback: fallback, to: text)
+    }
+}
+
+/// Меню полосы: в контекстном меню шапки.
+struct StripMenu: View {
+    @Environment(AppModel.self) private var app
+    let base: String
+    let namePath: String
+    let fallback: String
+
+    /// «/devices/0/inputs/3» → 3: пресеты полосы есть только у входов.
+    static func inputIndex(_ base: String) -> Int? {
+        let parts = base.split(separator: "/")
+        guard parts.count == 4, parts[2] == "inputs" else { return nil }
+        return Int(parts[3])
+    }
+
+    var body: some View {
+        let mixer = app.mixer
+        let current = mixer.looks.color(of: base)
+        Button("Переименовать…") {
+            app.selectedStrip = base
+            app.renamingStrip = base
+        }
+        if let factory = Self.factoryName(mixer, namePath: namePath, fallback: fallback), factory != mixer.string(namePath) {
+            Button("Вернуть имя «\(factory)»") { Self.rename(mixer, base: base, namePath: namePath, fallback: fallback, to: "") }
+        }
+        if let index = Self.inputIndex(base) {
+            Divider()
+            StripPresetMenu(index: index)
+            Divider()
+        }
+        Menu("Цвет") {
+            ForEach(StripColor.allCases, id: \.self) { color in
+                Toggle(color.title, isOn: Binding(
+                    get: { current == color },
+                    set: { mixer.looks.setColor($0 ? color : nil, of: base) }
+                ))
+            }
+            Divider()
+            Button("Без цвета") { mixer.looks.setColor(nil, of: base) }
+                .disabled(current == nil)
+        }
+        if mixer.has(base + "/ChannelHidden") {
+            Divider()
+            let hidden = mixer.bool(base + "/ChannelHidden")
+            Button(hidden ? "Показать полосу" : "Скрыть полосу") {
+                mixer.set(base + "/ChannelHidden", .bool(!hidden))
+                if !hidden, app.selectedStrip == base, !app.showHiddenStrips { app.selectedStrip = nil }
+            }
+        }
+    }
+
+    /// Заводское имя: `default` из Engine, а если его нет — имя по номеру.
+    static func factoryName(_ mixer: MixerState, namePath: String, fallback: String) -> String? {
+        mixer.info(namePath)?.defaultValue?.stringValue ?? fallback
+    }
+
+    @MainActor
+    static func rename(_ mixer: MixerState, base: String, namePath: String, fallback: String, to text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed.isEmpty ? (factoryName(mixer, namePath: namePath, fallback: fallback) ?? fallback) : trimmed
+        mixer.set(namePath, .string(value))
+    }
+}
+
+/// Фон полосы: оттенок цвета, рамка выбранной, полупрозрачность скрытой. Клик по пустому месту — выбрать.
+struct StripChrome: ViewModifier {
+    @Environment(AppModel.self) private var app
+    let base: String
+    var fill: Color = Theme.strip
+
+    func body(content: Content) -> some View {
+        let color = app.mixer.looks.color(of: base).map(Theme.color)
+        let selected = app.selectedStrip == base
+        content
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(fill)
+                    .overlay(RoundedRectangle(cornerRadius: 6).fill((color ?? .clear).opacity(0.07)))
+                    .contentShape(Rectangle())
+                    .onTapGesture { app.selectedStrip = base }
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(selected ? (color ?? Theme.accent).opacity(0.9) : .clear, lineWidth: 1.5)
+            )
+            .opacity(app.mixer.bool(base + "/ChannelHidden") ? 0.5 : 1)
+    }
+}
+
+extension View {
+    func stripChrome(_ base: String, fill: Color = Theme.strip) -> some View {
+        modifier(StripChrome(base: base, fill: fill))
     }
 }

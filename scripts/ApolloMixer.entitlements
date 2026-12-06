@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Entitlements для подписи Developer ID с hardened runtime (scripts/bundle.sh, DEVELOPER_ID=…). -->
+<plist version="1.0">
+<dict>
+  <!-- CPU-цепочки читают входы Apollo через Core Audio. -->
+  <key>com.apple.security.device.audio-input</key><true/>
+  <!-- Audio Units v2 грузятся в процесс хоста и подписаны чужими командами (или не подписаны). -->
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>
