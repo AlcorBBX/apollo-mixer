@@ -6,7 +6,7 @@ extension Theme {
     static let aiDeep = Color(red: 0.36, green: 0.22, blue: 0.85)
 }
 
-/// Плашка под статус-баром: ИИ сейчас управляет / на паузе / ждёт подтверждения.
+/// Banner under the status bar: the AI is in control / paused / waiting for approval.
 struct AgentBanner: View {
     @Environment(AppModel.self) private var app
     @Binding var showLog: Bool
@@ -17,17 +17,17 @@ struct AgentBanner: View {
         if agent.access == .paused {
             bar(tint: Color(white: 0.3)) {
                 Image(systemName: "hand.raised.fill")
-                Text("Управление у вас. ИИ может только смотреть.")
+                Text("You are in control. The AI can only look.")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Button("Журнал") { showLog = true }
-                Button("Вернуть ИИ") { agent.giveBack() }
+                Button("Log") { showLog = true }
+                Button("Give back to AI") { agent.giveBack() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
             }
         } else if agent.isInControl {
             bar(tint: Theme.aiDeep) {
                 PulsingSparkle()
-                Text("\(agent.lastClient ?? "ИИ") управляет микшером")
+                Text("\(agent.lastClient ?? String(localized: "AI")) is controlling the mixer")
                     .font(.system(size: 12, weight: .bold))
                 if let action = agent.lastAction {
                     Text("· " + action.summary)
@@ -36,8 +36,8 @@ struct AgentBanner: View {
                         .opacity(0.85)
                 }
                 Spacer()
-                Button("Журнал") { showLog = true }
-                Button("Забрать управление") { agent.takeBack() }
+                Button("Log") { showLog = true }
+                Button("Take back control") { agent.takeBack() }
                     .keyboardShortcut(.escape, modifiers: [.command])
                     .buttonStyle(.borderedProminent)
                     .tint(.white.opacity(0.25))
@@ -68,7 +68,7 @@ struct PulsingSparkle: View {
     }
 }
 
-/// Рамка вокруг окна, пока ИИ держит управление.
+/// Frame around the window while the AI holds control.
 struct AgentGlow: ViewModifier {
     @Environment(AppModel.self) private var app
 
@@ -88,7 +88,7 @@ struct AgentGlow: ViewModifier {
     }
 }
 
-/// Подсветка полосы, которую только что менял ИИ.
+/// Highlight on a strip the AI has just changed.
 struct AgentTouchHighlight: ViewModifier {
     @Environment(AppModel.self) private var app
     let prefix: String
@@ -112,7 +112,7 @@ extension View {
     func agentTouch(_ prefix: String) -> some View { modifier(AgentTouchHighlight(prefix: prefix)) }
 }
 
-/// Значок ИИ в статус-баре: состояние сервера и подключения.
+/// AI badge in the status bar: server and connection state.
 struct AgentStatusChip: View {
     @Environment(AppModel.self) private var app
     @Binding var showLog: Bool
@@ -138,13 +138,13 @@ struct AgentStatusChip: View {
     private var label: String {
         let agent = app.mixer.agent
         switch app.server {
-        case .stopped: return "ИИ выкл"
-        case .failed: return "ИИ ошибка"
+        case .stopped: return String(localized: "AI off")
+        case .failed: return String(localized: "AI error")
         case .running:
-            if agent.access == .paused { return "ИИ пауза" }
-            if agent.isInControl { return agent.lastClient ?? "ИИ" }
-            if agent.isConnected { return "ИИ на связи" }
-            return "ИИ готов"
+            if agent.access == .paused { return String(localized: "AI paused") }
+            if agent.isInControl { return agent.lastClient ?? String(localized: "AI") }
+            if agent.isConnected { return String(localized: "AI online") }
+            return String(localized: "AI ready")
         }
     }
 
@@ -162,14 +162,14 @@ struct AgentStatusChip: View {
 
     private var help: String {
         switch app.server {
-        case .running(let port): return "MCP-сервер на 127.0.0.1:\(port). Клик — журнал действий ИИ."
-        case .stopped: return "MCP-сервер выключен (Настройки → ИИ)"
+        case .running(let port): return String(localized: "MCP server at 127.0.0.1:\(String(port)). Click for the AI action log.")
+        case .stopped: return String(localized: "MCP server is off (Settings → AI)")
         case .failed(let reason): return reason
         }
     }
 }
 
-/// Журнал действий ИИ.
+/// AI action log.
 struct AgentLogView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -178,19 +178,19 @@ struct AgentLogView: View {
         let agent = app.mixer.agent
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Действия ИИ").font(.headline)
+                Text("AI actions").font(.headline)
                 Spacer()
                 switch agent.access {
                 case .allowed:
-                    Button("Забрать управление") { agent.takeBack() }
+                    Button("Take back control") { agent.takeBack() }
                 case .paused:
-                    Button("Вернуть ИИ") { agent.giveBack() }
+                    Button("Give back to AI") { agent.giveBack() }
                 case .off:
-                    Text("ИИ выключен").foregroundStyle(.secondary)
+                    Text("AI is off").foregroundStyle(.secondary)
                 }
-                Button("Очистить") { agent.clearLog() }
+                Button("Clear") { agent.clearLog() }
                     .disabled(agent.log.isEmpty)
-                Button("Готово") { dismiss() }
+                Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
             }
             .padding(12)
@@ -198,8 +198,8 @@ struct AgentLogView: View {
             if agent.log.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "sparkles").font(.largeTitle).foregroundStyle(Theme.ai)
-                    Text("ИИ пока ничего не менял.")
-                    Text("Подключение: Настройки → ИИ.").font(.caption).foregroundStyle(.secondary)
+                    Text("The AI hasn't changed anything yet.")
+                    Text("To connect: Settings → AI.").font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -243,7 +243,7 @@ struct AgentLogView: View {
     }
 }
 
-/// Окно подтверждения опасного действия ИИ.
+/// Confirmation window for a dangerous AI action.
 struct AgentApprovalSheet: View {
     @Environment(AppModel.self) private var app
     let request: AgentApprovalRequest
@@ -255,17 +255,17 @@ struct AgentApprovalSheet: View {
                     .font(.system(size: 28))
                     .foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(request.client) просит разрешения").font(.caption).foregroundStyle(.secondary)
+                    Text("\(request.client) is asking for permission").font(.caption).foregroundStyle(.secondary)
                     Text(request.title).font(.headline)
                 }
             }
             Text(request.detail).font(.callout)
-            Text("Без ответа через минуту запрос отклонится.").font(.caption).foregroundStyle(.secondary)
+            Text("With no answer within a minute, the request is declined.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button("Отклонить") { app.mixer.agent.resolveApproval(false) }
+                Button("Decline") { app.mixer.agent.resolveApproval(false) }
                     .keyboardShortcut(.cancelAction)
-                Button("Разрешить") { app.mixer.agent.resolveApproval(true) }
+                Button("Allow") { app.mixer.agent.resolveApproval(true) }
                     .buttonStyle(.borderedProminent)
             }
         }

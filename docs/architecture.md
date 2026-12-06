@@ -1,159 +1,175 @@
-# Apollo Mixer: архитектура
+# Apollo Mixer: architecture
 
-## ИИ-управление (MCP)
+## AI control (MCP)
 
-- Сервер MCP встроен в приложение: Streamable HTTP, `http://127.0.0.1:17410/mcp`, только localhost; запросы с чужим `Origin` получают 403.
-- Для клиентов, которые умеют только stdio (Claude Desktop), есть мост `Contents/MacOS/apollo-mcp` внутри .app (`--port N`).
-- Подключение:
+- The MCP server is built into the app: Streamable HTTP, `http://127.0.0.1:17410/mcp`, localhost only; requests with a foreign `Origin` get a 403.
+- For clients that only speak stdio (Claude Desktop), the .app contains the bridge `Contents/MacOS/apollo-mcp` (`--port N`).
+- Connecting:
   - Claude Code: `claude mcp add --transport http --scope user apollo-mixer http://127.0.0.1:17410/mcp`
-  - Claude Desktop: в `mcpServers` добавить `"apollo-mixer": {"command": ".../ApolloMixer.app/Contents/MacOS/apollo-mcp"}`.
-  Обе строки можно скопировать в Настройки → ИИ.
-- Инструменты: `get_mixer_state`, `get_meters`, `set_preamp`, `set_channel` (с посылами), `set_monitor`, `set_aux`,
+  - Claude Desktop: add `"apollo-mixer": {"command": ".../ApolloMixer.app/Contents/MacOS/apollo-mcp"}` to `mcpServers`.
+  Both lines can be copied from Settings → AI.
+- Tools: `get_mixer_state`, `get_meters`, `set_preamp`, `set_channel` (with sends), `set_monitor`, `set_aux`,
   `set_talkback`, `set_insert_print`, `get_output_mix`, `set_output_mix`, `set_alt_monitor`,
   `list_plugins`, `get_inserts`, `load_plugin`, `unload_plugin`, `set_plugin`, `set_setting`, `get_property`, `set_property`.
-- Каждая запись ИИ идёт через `AgentControl`:
-  - Плашка «… управляет микшером» показывает последнее действие, фиолетовая рамка вокруг окна, подсветка затронутой полосы.
-  - Журнал хранит до 500 действий, с отказами и ошибками.
-  - «Забрать управление» (⌘Esc): ИИ только читает, пока не нажать «Вернуть ИИ» (⇧⌘R).
-- Подтверждение человеком в окне приложения нужно для:
-  - включения 48V;
-  - смены SampleRate или ClockSource;
-  - подъёма мониторов больше чем на 10 dB выше −30 dB;
-  - подъёма посылов слышимого cue-микса (источник CUE) больше чем на 10 dB выше −30 dB;
-  - подъёма ALT TRIM больше чем на 10 dB.
+- Every AI write goes through `AgentControl`:
+  - The "… is controlling the mixer" banner shows the last action, a purple frame goes around the window, and the affected strip is highlighted.
+  - The log keeps up to 500 actions, including refusals and errors.
+  - "Take back control" (⌘Esc): the AI only reads until you press "Give back to AI" (⇧⌘R).
+- Human confirmation in the app window is required for:
+  - turning on 48V;
+  - changing SampleRate or ClockSource;
+  - raising the monitors by more than 10 dB above −30 dB;
+  - raising the sends of an audible cue mix (source CUE) by more than 10 dB above −30 dB;
+  - raising ALT TRIM by more than 10 dB.
 
-  Без ответа за 60 секунд запрос отклоняется.
-- Плагин без лицензии и без идущего демо ИИ не ставит: демо включает только человек.
+  With no answer within 60 seconds the request is declined.
+- The AI doesn't load a plugin that has no license and no running demo: only a human starts a demo.
+- Everything the AI sees (tool descriptions, tool errors, action log entries) is English and isn't localized.
 
-## REC/MON вставок и Talkback
+## Localization
 
-Код: `Sources/ApolloMixerKit/Model/TalkbackAndPrint.swift`.
+- UI strings are English in the source; the English text is the localization key (`Text("Save")`,
+  `String(localized: "…")`). Translations live in `Resources/Localization/<lang>.lproj/Localizable.strings`
+  (`"English key" = "Translation";`), and `InfoPlist.strings` next to it holds system strings
+  such as the microphone usage description.
+- `scripts/bundle.sh` copies every `*.lproj` into the app's `Contents/Resources` and lists the languages in
+  `CFBundleLocalizations`. `en` is the development region. Without a translation, a string falls back to its English key.
+- Rules for new strings:
+  - SwiftUI literals (`Text`, `Button`, `Label`, `.help`, `.alert`, `Toggle`, `Picker`, …) are localized automatically;
+  - anywhere a plain `String` is expected (alerts, status messages, ternaries, helper parameters), use `String(localized: "…")`;
+  - interpolations become format specifiers in the key: `Int` → `%lld`, `String` → `%@`. Wrap other integer types in `Int(...)`;
+  - a code comment is always English.
+- Strings that stay un-localized on purpose: MCP text (see above), diagnostic labels in `RenderGraph.swift`, file names.
 
-- REC/MON — свойство полосы `inputs/N/RecordPreEffects`:
-  - `true` — MON: в запись идёт сигнал до вставок, плагины звучат только в мониторинге;
-  - `false` — REC: вставки печатаются в запись.
+## Insert REC/MON and Talkback
 
-  Console пишет это же свойство (видно в pcap). Глобального свойства в Engine нет: общий переключатель (статус-бар, `set_insert_print channel=all`) пишет режим во все видимые полосы. У стереопары Engine не связывает половины, поэтому пишутся обе. У AUX свойства нет. Unison в слоте преампа печатается всегда.
-- Talkback — `/TalkbackOn` на корне, подписка как у общих настроек. На время talkback Engine сам включает `outputs/4/DimOn` и сам снимает.
-  - Полоса микрофона — вход с `IOType=TalkbackMic` (у Twin X это `inputs/20`). Она скрыта из обычных полос и показана отдельной полосой TALKBACK после AUX.
-  - Уровень — `FaderLevel` этой полосы. Куда идёт talkback, задают её посылы (HP, LINE 3-4, AUX). CUE 3/4 скрыты.
-  - Кнопка TALK: клик короче 0,4 с — защёлка, удержание — работает, пока держишь. Кнопка TALK на корпусе меняет то же свойство.
-- Не трогали: `/TalkbackInPhysicalCR`, `/TalkbackMicSelect` (0…2), `/devices/0/TalkbackMaster` (−1…100), `inputs/N/TalkbackEnabled`, `Isolate`. Смысл не проверен, подробности в research.
+Code: `Sources/ApolloMixerKit/Model/TalkbackAndPrint.swift`.
 
-## Обновления
+- REC/MON is the strip property `inputs/N/RecordPreEffects`:
+  - `true` — MON: the pre-insert signal goes to the recording, plugins are heard in monitoring only;
+  - `false` — REC: inserts are printed to the recording.
 
-- `scripts/bundle.sh` пишет в Info.plist `ApolloSourceRoot` и `ApolloBuildDate` (начало сборки), версию из `VERSION`, номер сборки `yyyyMMddHHmm`.
-- `LocalSourceUpdater` раз в 15 секунд ищет файлы новее сборки в `Sources`, `Package.swift`, `Package.resolved`, `scripts/bundle.sh` и `VERSION`.
-- «Обновить» собирает release в `build/.staging`. «Перезапустить» запускает заменщик: он ждёт выхода приложения, меняет бандл и открывает новый.
-  Открытый sheet отменяет `terminate`, поэтому листы закрываются, а через 2 секунды есть страховочный `exit(0)`.
-- GitHub Releases подключается как ещё одна реализация `UpdateSource`: скачать и проверить .app, вернуть путь, дальше та же замена.
+  Console writes the same property (visible in a pcap). The Engine has no global property: the global switch (status bar, `set_insert_print channel=all`) writes the mode to all visible strips. For a stereo pair the Engine doesn't link the halves, so both are written. AUX has no such property. A Unison in the preamp slot is always printed.
+- Talkback is `/TalkbackOn` at the root, subscribed like the global settings. For the duration of talkback the Engine itself turns on `outputs/4/DimOn` and removes it afterwards.
+  - The microphone strip is the input with `IOType=TalkbackMic` (on Twin X, `inputs/20`). It is hidden from the ordinary strips and shown as a separate TALKBACK strip after AUX.
+  - The level is this strip's `FaderLevel`. Where talkback goes is set by its sends (HP, LINE 3-4, AUX). CUE 3/4 are hidden.
+  - The TALK button: a click shorter than 0.4 s latches, a hold works only while held. The TALK button on the hardware changes the same property.
+- Left alone: `/TalkbackInPhysicalCR`, `/TalkbackMicSelect` (0…2), `/devices/0/TalkbackMaster` (−1…100), `inputs/N/TalkbackEnabled`, `Isolate`. Their meaning hasn't been verified, see the research notes.
 
-## Каталог плагинов
+## Updates
 
-- UAD берётся из Engine: `get /plugins?recursive=1&propfilter=…`. Это 219 плагинов, у каждого флаги Unison и лицензия.
-- AU берутся из `AVAudioUnitComponentManager` (системные конвертеры и выходы исключены). VST3, VST и CLAP ищутся в `/Library/Audio/Plug-Ins` и `~/Library/Audio/Plug-Ins` рекурсивно.
-  UAD раскладывает свои VST-обёртки по подпапкам, поэтому VST получилось 440.
-- В слоты Apollo ставятся только UAD. Сторонние AU работают в CPU-цепочках (см. «Сторонние плагины на CPU» ниже).
+- `scripts/bundle.sh` writes `ApolloSourceRoot` and `ApolloBuildDate` (the build start) into Info.plist, the version from `VERSION`, and the build number `yyyyMMddHHmm`.
+- Every 15 seconds `LocalSourceUpdater` looks for files newer than the build in `Sources`, `Package.swift`, `Package.resolved`, `scripts/bundle.sh` and `VERSION`.
+- "Update" builds a release into `build/.staging`. "Restart" starts the replacer: it waits for the app to exit, swaps the bundle and opens the new one.
+  An open sheet cancels `terminate`, so the sheets are closed, and after 2 seconds there is a fallback `exit(0)`.
+- GitHub Releases plugs in as another `UpdateSource` implementation: download and verify the .app, return its path, then the same replacement.
 
-## Окно плагина
+## Plugin catalog
 
-- Открывается кликом по имени плагина в слоте или по надписи Unison. Правый клик даёт «Открыть / Заменить / Убрать». ИИ открывает его инструментом `open_plugin_window`.
-- Окно по пути слота: `WindowGroup(id: "plugin", for: String.self)`. Для одного слота открывается одно окно.
-- Что внутри:
-  - параметры, сгруппированные по общему началу имени («EQ 1 Gain/Freq/Res» → группа EQ 1);
-  - плавные параметры — ручки, ⌥ для точной подстройки;
-  - параметры с двумя вариантами — переключатель, с тремя и больше — меню;
-  - фильтр, если параметров больше 12.
-- Родной интерфейс UAD рисует только Console, поэтому здесь показаны параметры так, как их отдаёт Engine.
-- Жест ручки шлёт `SetTouch true`, затем значения, затем `SetTouch false`. Все записи из UI идут через одну очередь в `MixerState`, чтобы порядок не перемешивался.
+- UAD comes from the Engine: `get /plugins?recursive=1&propfilter=…`. That's 219 plugins, each with Unison and license flags.
+- AU comes from `AVAudioUnitComponentManager` (system converters and outputs are excluded). VST3, VST and CLAP are searched recursively in `/Library/Audio/Plug-Ins` and `~/Library/Audio/Plug-Ins`.
+  UAD puts its VST wrappers into subfolders, which is why there are 440 VSTs.
+- Only UAD goes into the Apollo slots. Third-party AUs run in CPU chains (see "Third-party plugins on the CPU" below).
 
-## Производительность каталога
+## Plugin window
 
-- Строка поиска считается один раз при создании записи (`PluginEntry.searchKey`), счётчики по форматам — при сканировании.
-- Результат поиска хранится в состоянии окна и пересчитывается через 120 мс после последней буквы, а не при каждой перерисовке.
-- Engine в покое шлёт только метры (~170 сообщений/с). При подписке он разом присылает ~15 тыс. свойств: это разовая нагрузка на старте.
+- Opened by clicking the plugin name in a slot or the Unison label. A right-click gives "Open window / Replace… / Remove". The AI opens it with the `open_plugin_window` tool.
+- The window is keyed by the slot path: `WindowGroup(id: "plugin", for: String.self)`. One window is opened per slot.
+- What's inside:
+  - parameters grouped by a shared name prefix ("EQ 1 Gain/Freq/Res" → the EQ 1 group);
+  - continuous parameters are knobs, ⌥ for fine adjustment;
+  - parameters with two options are a switch, with three or more a menu;
+  - a filter if there are more than 12 parameters.
+- Only Console draws the native UAD interface, so this window shows the parameters as the Engine reports them.
+- A knob gesture sends `SetTouch true`, then the values, then `SetTouch false`. All writes from the UI go through a single queue in `MixerState`, so the order doesn't get mixed up.
 
-## Сторонние плагины на CPU (AU-хост)
+## Catalog performance
 
-Apollo DSP исполняет только UAD, поэтому сторонние плагины работают на процессоре Mac:
+- The search string is computed once when an entry is created (`PluginEntry.searchKey`), the per-format counters during scanning.
+- The search result is kept in the window state and recomputed 120 ms after the last keystroke, not on every redraw.
+- At rest the Engine sends only meters (~170 messages/s). On subscription it sends ~15k properties at once: a one-off load at startup.
+
+## Third-party plugins on the CPU (the AU host)
+
+The Apollo DSP runs only UAD, so third-party plugins run on the Mac's CPU:
 
 ```
-вход Apollo (ANALOG 1…) → AUHAL input → цепочка AU → AUHAL output → VIRTUAL n/n+1 → полоса VIRTUAL в микшере
+Apollo input (ANALOG 1…) → AUHAL input → AU chain → AUHAL output → VIRTUAL n/n+1 → the VIRTUAL strip in the mixer
 ```
 
-- `Host/AudioDevices.swift` — устройство «Universal Audio Thunderbolt»: 16 входов, 10 выходов (VIRTUAL 1–4 = выходы 4–7).
-- `Host/RenderGraph.swift` — `HALIO` (AUHAL на Apollo, вход и выход одним юнитом) и `RenderGraph`: input callback
-  снимает вход в заранее выделенные буферы, render callback прогоняет цепочки (`AUAudioUnit.renderBlock`) и
-  складывает результат в выходные каналы цепочки. Граф меняется атомарной подменой указателя, старый живёт 2 с.
-  Обход — флаг, который читает аудиопоток, граф не пересобирается.
-- `Host/AudioHost.swift` — модель (`HostSettings` → `~/Library/Application Support/ApolloMixer/host.json`),
-  загрузка AU (`AVAudioUnit.instantiate`, формат стерео → моно→стерео → моно), `fullState` плагинов, метры, загрузка CPU.
-- При создании цепочки полоса VIRTUAL-пары в Engine становится стерео (`inputs/12/Stereo`).
-  Сухой сигнал входа в микшере остаётся — «ГЛУШИТЬ ВХОД» глушит полосу входа (на поток драйвера это не влияет).
-- Окна плагинов: AUv3 view controller → AUv2 Cocoa UI → `AUGenericView`.
-- Вход Apollo открывается только по потребности (`AudioHost.needsInput`): хост включён и есть включённая цепочка
-  хотя бы с одним созданным плагином не в байпасе. Включённый хост без такой цепочки — состояние `.idle`: плагины
-  созданы (окна открываются), AUHAL закрыт, к микрофону не обращаемся. Когда потребность пропадает, вход закрывается
-  через `closeDelay` (2 с), чтобы быстрый байпас туда-обратно не дёргал устройство; появилась — открывается сразу
-  (`updateInput()` после любого изменения цепочек и байпаса). Пока вход закрыт, VIRTUAL молчит, сухой сигнал — на полосе входа.
-- Нужен доступ к микрофону (TCC), спрашивается при первом открытии входа, а не при включении хоста. TCC помнит разрешение за требованием подписи: с сертификатом из
-  `scripts/make-signing-cert.sh` оно одно для всех сборок, с ad-hoc — новое после каждой (README, «Подпись»).
-- Задержка цепочки: буфер (по умолчанию 64) ×2 + задержки драйвера + задержка плагинов; при 48 кГц/64 ≈ 5 мс.
-- Не поддерживаются пока плагины только в VST3/CLAP (из найденных — Sonnox VoxD Thicken/Widen).
+- `Host/AudioDevices.swift` — the "Universal Audio Thunderbolt" device: 16 inputs, 10 outputs (VIRTUAL 1–4 = outputs 4–7).
+- `Host/RenderGraph.swift` — `HALIO` (AUHAL on the Apollo, input and output in a single unit) and `RenderGraph`: the input callback
+  takes the input into preallocated buffers, the render callback runs the chains (`AUAudioUnit.renderBlock`) and
+  adds the result to the chain's output channels. The graph is swapped by an atomic pointer exchange, the old one lives for 2 s.
+  Bypass is a flag the audio thread reads; the graph isn't rebuilt.
+- `Host/AudioHost.swift` — the model (`HostSettings` → `~/Library/Application Support/ApolloMixer/host.json`),
+  AU loading (`AVAudioUnit.instantiate`, format stereo → mono→stereo → mono), the plugins' `fullState`, meters, CPU load.
+- When a chain is created, the VIRTUAL pair's strip in the Engine becomes stereo (`inputs/12/Stereo`).
+  The dry input signal stays in the mixer — "MUTE INPUT" mutes the input strip (it doesn't affect the driver stream).
+- Plugin windows: the AUv3 view controller → the AUv2 Cocoa UI → `AUGenericView`.
+- The Apollo input is opened only on demand (`AudioHost.needsInput`): the host is on and there is an enabled chain
+  with at least one created, non-bypassed plugin. An enabled host without such a chain is in the `.idle` state: plugins
+  are created (windows open), AUHAL is closed, the microphone isn't touched. When the need disappears, the input is closed
+  after `closeDelay` (2 s) so a quick bypass back and forth doesn't poke the device; when it appears, the input opens immediately
+  (`updateInput()` after any change to chains and bypass). While the input is closed, VIRTUAL is silent and the dry signal is on the input strip.
+- Microphone access (TCC) is needed and is asked for when the input is first opened, not when the host is turned on. TCC remembers the permission against the signing requirement: with the certificate from
+  `scripts/make-signing-cert.sh` it is one for all builds, with ad-hoc a new one after every build (README, "Signing").
+- Chain latency: the buffer (64 by default) ×2 + driver latencies + plugin latency; at 48 kHz/64 ≈ 5 ms.
+- Plugins that exist only as VST3/CLAP aren't supported yet (among those found: Sonnox VoxD Thicken/Widen).
 
 MCP: `get_cpu_chains`, `create_cpu_chain`, `remove_cpu_chain`, `set_cpu_chain`, `list_cpu_plugins`, `add_cpu_plugin`,
-`remove_cpu_plugin`, `get_cpu_plugin`, `set_cpu_plugin` (параметры через `AUParameterTree`), `open_cpu_plugin_window`.
+`remove_cpu_plugin`, `get_cpu_plugin`, `set_cpu_plugin` (parameters via `AUParameterTree`), `open_cpu_plugin_window`.
 
-## Миксы выходов и ALT-мониторы
+## Output mixes and ALT monitors
 
-- Вкладки над микшером: «МИКС» (основной) и по вкладке на каждый активный cue-выход (HP, LINE 3/4). Значок MIX/CUE
-  на вкладке показывает, что сейчас слышно на выходе. Модель — `Model/OutputMixes.swift`, вид — `OutputMixViews.swift`.
-- Микс выхода собирается из посылов по `ID` (`cue1` = HP, `cue2` = LINE 3/4), а не по номеру: `inputs/N/sends/M`
-  и `auxs/A/sends/S`. Фейдер — `GainTapered`, подпись — `Gain`, `Pan`, mute — `Bypass`. У стерео AUX-возврата pan нет.
-- Мастер микса: источник `outputs/K/MixInSource` (`mon` = MIX, `cue` = CUE), `MixToMono`, PRE/POST —
-  глобальный `/devices/0/HP{K}SendPostFader`, «Копировать основной микс» (фейдер/pan/mute полос → посылы).
-  Пока источник MIX, правки посылов не слышны: об этом плашка с кнопкой «Слушать CUE». MIX/CUE для HP есть и в мониторной секции.
-- ALT (Twin X: `MaxAltMons = 1`, ALT — выход LINE 3/4 `outputs/6`):
-  - `outputs/6/AltMonEnabled` назначает LINE 3/4 ALT-монитором; Engine гасит cue-выход LINE 3/4 (`Active=false`),
-    вкладка LINE 3/4 пропадает;
+- Tabs above the mixer: "MIX" (the main one) and a tab for each active cue output (HP, LINE 3/4). The MIX/CUE badge
+  on a tab shows what is audible on the output now. The model is `Model/OutputMixes.swift`, the view is `OutputMixViews.swift`.
+- An output mix is assembled from sends by `ID` (`cue1` = HP, `cue2` = LINE 3/4), not by number: `inputs/N/sends/M`
+  and `auxs/A/sends/S`. The fader is `GainTapered`, the label is `Gain`, plus `Pan`, and mute is `Bypass`. A stereo AUX return has no pan.
+- The mix master: the source `outputs/K/MixInSource` (`mon` = MIX, `cue` = CUE), `MixToMono`, PRE/POST —
+  the global `/devices/0/HP{K}SendPostFader`, "Copy main mix" (strip fader/pan/mute → sends).
+  While the source is MIX, send edits aren't audible: a banner with a "Listen to CUE" button says so. MIX/CUE for HP is also in the monitor section.
+- ALT (Twin X: `MaxAltMons = 1`, ALT is the LINE 3/4 output `outputs/6`):
+  - `outputs/6/AltMonEnabled` assigns LINE 3/4 as an ALT monitor; the Engine switches off the LINE 3/4 cue output (`Active=false`),
+    and the LINE 3/4 tab disappears;
   - `/devices/0/AltMonSelection`: 0 = MAIN, 1 = ALT 1; `outputs/6/AltMonTrim` −30…30 dB.
-  - В мониторной секции: «Назначить ALT…» (с подтверждением), затем MAIN/ALT 1 и ALT TRIM; правый клик — вернуть выход.
-- Свойства самого `/devices/0` (ALT, PRE/POST) приходят по нерекурсивной подписке на `/devices/0`.
+  - In the monitor section: "Assign ALT…" (with confirmation), then MAIN/ALT 1 and ALT TRIM; a right-click returns the output.
+- The properties of `/devices/0` itself (ALT, PRE/POST) arrive through a non-recursive subscription to `/devices/0`.
 
-## Сессии, сцены, пресеты, отмена
+## Sessions, scenes, presets, undo
 
-Код: `Sources/ApolloMixerKit/Sessions/`, MCP — `MCP/SessionTools.swift`, UI — `Sources/ApolloMixer/SessionViews.swift`.
+Code: `Sources/ApolloMixerKit/Sessions/`, MCP — `MCP/SessionTools.swift`, UI — `Sources/ApolloMixer/SessionViews.swift`.
 
-- **Снимок** (`MixerSnapshot`) — словарь «путь Engine → значение» плюс CPU-цепочки (`HostChainConfig` с `fullState` плагинов).
-  Что входит, решает белый список `SnapshotScope` (флагу `readonly` Engine верить нельзя — у `Name`/`Type` его нет):
-  - входы: `FaderLevel`, `Pan`, `Pan2`, `Mute`, `Solo`, `Stereo` (только левая половина пары), `IOType` (только у входов с преампом);
-  - преамп: `Gain`, `Pad`, `Phase`, `LowCut`, `48V` (Hi-Z не пишется: он от разъёма);
-  - посылы: `Gain`, `Pan`, `Bypass`; вставки 0…3 и Unison: `EffectName`, `Power`, `parameters/N/NormalizedValue`;
-  - AUX: `FaderLevel`, `Mute`, `MixToMono`, `SendPostFader`, посылы `Gain`/`Bypass`, вставки;
-  - выходы: `CRMonitorLevel`, `Mute`, `DimOn`, `MixToMono`, `MixInSource`.
-  - Не входят: talkback и N/A-полосы, `*Tapered`, имена, метры, общие настройки (частота, клок).
-- Файл сессии — JSON `*.apollosession` (ключи отсортированы, читается глазами). По умолчанию `~/Library/Application Support/ApolloMixer/Sessions/`.
-- **Загрузка применяет разницу** (`SnapshotDiff`, `MixerState.applyValues`):
-  1. `Stereo`/`IOType`, пауза 300 мс;
-  2. смена плагинов (`EffectName`), пауза 500 мс, `refresh` слотов; не вставший плагин попадает в отчёт;
-  3. разница считается заново (у новых плагинов появились параметры) → обычные значения → параметры (касание вокруг записи).
-  Числа сравниваются с допуском 1e-4, bool и 0/1 считаются равными. Свойства, которых нет в микшере, пропускаются (`missing`).
-  CPU-цепочки: если состав тот же — меняются только состояния/байпас/усиление, иначе цепочки пересоздаются.
-- 48V при загрузке/сцене включается только с согласия: человек — диалог («Без 48V» грузит остальное), ИИ — подтверждение в окне;
-  ИИ дополнительно спрашивает про подъём мониторов больше чем на 10 dB выше −30 dB.
-- **Сцены** — снимки без CPU-цепочек в `scenes.json`; вызов кликом в поповере строки статуса или ⌘1…⌘9, меню «Сцены».
-  **A/B** (⌘B): текущий микс запоминается в активный вариант, приходит другой; первое нажатие копирует микс в оба.
-- **Пресеты полосы** (правый клик по имени полосы): преамп, Unison и вставки с параметрами, пути относительно полосы — ложатся на любую.
-  Фейдер, pan, посылы, mute/solo, стерео и 48V в пресет не входят. Файлы: `Presets/Strips/*.json`.
-- **Пресеты UAD-плагина** (меню «Пресеты» в окне плагина): `Presets/Plugins/<плагин>/*.json`, параметры по номеру,
-  а если имя на этом номере другое — по имени. Применяются только к тому же плагину.
-- **История ⌘Z/⇧⌘Z** (`MixerHistory`) — для всех записей человека и ИИ через `MixerState` (`set`, `write`, параметры плагинов).
-  - Записи одного жеста склеиваются: те же пути, только числа, меньше 1 с между записями. Переключатели — отдельные шаги.
-  - Вызов инструмента ИИ, загрузка сессии, сцена, пресет — один шаг.
-  - При смене плагина в «до» запоминаются параметры и питание старого: отмена ставит плагин обратно с его настройками.
-  - Отмена идёт через тот же применитель разницы, поэтому порядок «плагин → параметры» соблюдается.
-  - Не отменяются: общие настройки (частота, клок), CPU-цепочки, изменения из Console/железа (эхо Engine в историю не пишется).
-    Отмена не включает 48V.
-  - В текстовом поле ⌘Z работает как обычно.
-- MCP: `list_sessions`, `save_session`, `load_session` (`dry_run` — только разница), `save_scene`, `recall_scene`, `toggle_ab`,
+- A **snapshot** (`MixerSnapshot`) is a dictionary "Engine path → value" plus the CPU chains (`HostChainConfig` with the plugins' `fullState`).
+  What goes in is decided by the `SnapshotScope` whitelist (the Engine's `readonly` flag can't be trusted — `Name`/`Type` don't have it):
+  - inputs: `FaderLevel`, `Pan`, `Pan2`, `Mute`, `Solo`, `Stereo` (the left half of a pair only), `IOType` (only on inputs with a preamp);
+  - preamp: `Gain`, `Pad`, `Phase`, `LowCut`, `48V` (Hi-Z isn't written: it comes from the jack);
+  - sends: `Gain`, `Pan`, `Bypass`; inserts 0…3 and Unison: `EffectName`, `Power`, `parameters/N/NormalizedValue`;
+  - AUX: `FaderLevel`, `Mute`, `MixToMono`, `SendPostFader`, sends `Gain`/`Bypass`, inserts;
+  - outputs: `CRMonitorLevel`, `Mute`, `DimOn`, `MixToMono`, `MixInSource`.
+  - Not included: talkback and N/A strips, `*Tapered`, names, meters, global settings (sample rate, clock).
+- A session file is JSON `*.apollosession` (keys sorted, human-readable). By default in `~/Library/Application Support/ApolloMixer/Sessions/`.
+- **Loading applies the difference** (`SnapshotDiff`, `MixerState.applyValues`):
+  1. `Stereo`/`IOType`, a 300 ms pause;
+  2. plugin swaps (`EffectName`), a 500 ms pause, a `refresh` of the slots; a plugin that failed to load goes into the report;
+  3. the difference is computed again (new plugins now have parameters) → ordinary values → parameters (a touch around each write).
+  Numbers are compared with a 1e-4 tolerance, bool and 0/1 count as equal. Properties the mixer doesn't have are skipped (`missing`).
+  CPU chains: if the composition is the same, only states/bypass/gain change, otherwise the chains are recreated.
+- 48V on load/scene is turned on only with consent: a human gets a dialog ("Without 48V" loads the rest), the AI gets a confirmation in the window;
+  the AI is additionally asked about raising the monitors by more than 10 dB above −30 dB.
+- **Scenes** are snapshots without CPU chains in `scenes.json`; recalled by a click in the status-row popover or ⌘1…⌘9, the "Scenes" menu.
+  **A/B** (⌘B): the current mix is remembered in the active variant and the other one comes in; the first press copies the mix into both.
+- **Strip presets** (right-click on the strip name): preamp, Unison and inserts with parameters, paths relative to the strip — they fit any strip.
+  Fader, pan, sends, mute/solo, stereo and 48V aren't part of a preset. Files: `Presets/Strips/*.json`.
+- **UAD plugin presets** (the "Presets" menu in the plugin window): `Presets/Plugins/<plugin>/*.json`, parameters by number,
+  and if the name at that number differs, by name. Applied only to the same plugin.
+- **History ⌘Z/⇧⌘Z** (`MixerHistory`) — for all writes by the human and the AI through `MixerState` (`set`, `write`, plugin parameters).
+  - Writes of a single gesture are coalesced: the same paths, numbers only, less than 1 s between writes. Switches are separate steps.
+  - An AI tool call, a session load, a scene, a preset are a single step.
+  - When a plugin is changed, the old one's parameters and power are remembered in "before": undo puts the plugin back with its settings.
+  - Undo goes through the same difference applier, so the "plugin → parameters" order is kept.
+  - Not undoable: global settings (sample rate, clock), CPU chains, changes from Console/the hardware (the Engine's echo isn't written to the history).
+    Undo doesn't turn on 48V.
+  - In a text field ⌘Z works as usual.
+- MCP: `list_sessions`, `save_session`, `load_session` (`dry_run` — the difference only), `save_scene`, `recall_scene`, `toggle_ab`,
   `list_presets`, `save_preset`, `apply_preset` (kind `strip`/`plugin`), `undo`, `redo`.

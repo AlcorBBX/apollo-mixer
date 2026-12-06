@@ -49,8 +49,8 @@ public struct HTTPResponse: Sendable {
     }
 }
 
-/// Маленький HTTP/1.1 сервер только на 127.0.0.1. Ровно столько, сколько нужно MCP по Streamable HTTP:
-/// POST с JSON в обе стороны, keep-alive, без chunked и TLS.
+/// A small HTTP/1.1 server on 127.0.0.1 only. Exactly what MCP over Streamable HTTP needs:
+/// POST with JSON both ways, keep-alive, no chunked encoding or TLS.
 public final class HTTPServer: @unchecked Sendable {
     public typealias Handler = @Sendable (HTTPRequest) async -> HTTPResponse
 
@@ -65,7 +65,7 @@ public final class HTTPServer: @unchecked Sendable {
         self.handler = handler
     }
 
-    /// Возвращает фактический порт (при `port == 0` — выданный системой).
+    /// Returns the actual port (when `port == 0`, the one assigned by the system).
     public func start() async throws -> UInt16 {
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
@@ -115,7 +115,7 @@ public final class HTTPServer: @unchecked Sendable {
                 Task {
                     let response = await handler(request)
                     let close = request.header("connection")?.lowercased() == "close"
-                    // Закрывать только после отправки: cancel() сразу после send() теряет ответ.
+                    // Close only after sending: calling cancel() right after send() loses the reply.
                     connection.send(content: response.serialized(), completion: .contentProcessed { _ in
                         if close { connection.cancel() }
                     })
@@ -144,7 +144,7 @@ public final class HTTPServer: @unchecked Sendable {
         case invalid(Int)
     }
 
-    /// Достаёт из буфера один полный запрос и удаляет его байты.
+    /// Takes one complete request out of the buffer and removes its bytes.
     static func parse(_ buffer: inout Data) -> ParseResult {
         guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else {
             return buffer.count > 64 * 1024 ? .invalid(413) : .incomplete

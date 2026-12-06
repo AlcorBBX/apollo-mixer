@@ -1,33 +1,35 @@
 # Apollo Mixer
 
-Нативный микшер для macOS вместо UAD Console для звуковых карт Universal Audio Apollo
-(проверялся на Apollo Twin X Gen 2). Говорит с тем же UA Mixer Engine, что и Console, поэтому
-работает поверх штатного драйвера и ПО Universal Audio.
+A native macOS mixer that replaces UAD Console for Universal Audio Apollo audio interfaces
+(tested on the Apollo Twin X Gen 2). It talks to the same UA Mixer Engine as Console, so it
+works on top of the stock driver and Universal Audio software.
 
-> Неофициальный проект. Не связан с Universal Audio, Inc. и не одобрен ею. Universal Audio, UAD,
-> Apollo и Unison — товарные знаки их владельцев. Для работы нужно установленное ПО UAD.
+> An unofficial project. It is not affiliated with or endorsed by Universal Audio, Inc. Universal
+> Audio, UAD, Apollo and Unison are trademarks of their respective owners. The UAD software must
+> be installed for the app to work.
 
-## Что умеет
+## Features
 
-- **Микшер:** преампы (gain, 48V, PAD, Hi-Z, фаза, LC), фейдеры, pan, mute/solo, посылы в AUX и
-  наушники, монитор (DIM, MUTE, MONO), стереопары, метры.
-- **UAD-плагины:** вставки и Unison, каталог с поиском и лицензиями, окно параметров плагина.
-- **Сторонние плагины на CPU:** любые Audio Units в цепочках «вход Apollo → плагины → VIRTUAL».
-  Обработанный сигнал приходит в микшер полосой VIRTUAL, у плагинов открываются их родные окна.
-  Задержка около 5 мс при буфере 64.
-- **ИИ-управление по MCP:** встроенный сервер на `127.0.0.1:17410`, видно, когда ИИ управляет
-  микшером, есть журнал, управление можно забрать, опасные действия (48V, частота, резкий подъём
-  громкости) подтверждает человек.
-- **Обновление из исходников:** приложение замечает изменения в репозитории, пересобирает себя и
-  перезапускается.
+- **Mixer:** preamps (gain, 48V, PAD, Hi-Z, phase, LC), faders, pan, mute/solo, sends to AUX and
+  headphones, monitor section (DIM, MUTE, MONO), stereo pairs, meters.
+- **UAD plugins:** inserts and Unison, a catalog with search and licenses, a plugin parameter window.
+- **Third-party plugins on the CPU:** any Audio Units in chains "Apollo input → plugins → VIRTUAL".
+  The processed signal comes back to the mixer as a VIRTUAL strip, and the plugins open their
+  native windows. Latency is about 5 ms at a buffer of 64.
+- **AI control over MCP:** a built-in server on `127.0.0.1:17410`. You can see when an AI is
+  controlling the mixer, there is an action log, you can take control back, and dangerous actions
+  (48V, sample rate, an abrupt monitor volume increase) are confirmed by a human.
+- **Self-update from source:** the app notices changes in the repository, rebuilds itself and
+  restarts.
+- **Localization:** English (base) and Russian. The language follows the system by default; Settings → General lets you force English or Russian (applied after a restart).
 
-## Требования
+## Requirements
 
-- macOS 14 или новее, Apple Silicon или Intel.
-- Установленное ПО UAD (драйвер и UA Mixer Engine) и подключённый Apollo.
-- Xcode 16 / Swift 6 для сборки.
+- macOS 14 or later, Apple Silicon or Intel.
+- UAD software installed (the driver and the UA Mixer Engine) and an Apollo connected.
+- Xcode 16 / Swift 6 to build.
 
-## Сборка и запуск
+## Build and run
 
 ```bash
 scripts/bundle.sh release
@@ -37,79 +39,99 @@ scripts/bundle.sh release
 open build/ApolloMixer.app
 ```
 
-Когда в CPU-цепочке впервые заработает плагин, macOS спросит доступ к микрофону: он нужен, чтобы
-читать входы Apollo. Пока все плагины в байпасе или цепочки пусты, вход закрыт и к микрофону
-приложение не обращается. Чтобы вопрос не повторялся после каждой пересборки, см. «Подпись» ниже.
+The first time a plugin starts working in a CPU chain, macOS asks for microphone access: it is
+needed to read the Apollo inputs. While all plugins are bypassed or the chains are empty, the input
+is closed and the app doesn't touch the microphone. To avoid the prompt after every rebuild, see
+"Signing" below.
 
-## Подпись
+## Signing
 
-macOS запоминает разрешение на микрофон за *требованием подписи* приложения (designated
-requirement). У ad-hoc-подписи оно состоит из хэша самого кода, поэтому каждая пересборка для
-системы — новое приложение, и вопрос про микрофон приходит снова. `scripts/bundle.sh` выбирает
-подпись так:
+macOS remembers the microphone permission against the app's *designated requirement*. For an
+ad-hoc signature it consists of the hash of the code itself, so every rebuild is a new app to the
+system and the microphone prompt comes back. `scripts/bundle.sh` picks the signature like this:
 
-1. **`DEVELOPER_ID`** задан — подпись Developer ID с hardened runtime (см. ниже).
-2. В связке ключей есть сертификат **«Apollo Mixer Local Signing»** (или тот, что в
-   `SIGNING_IDENTITY`) — подпись им. Требование подписи привязано к сертификату и не меняется
-   между сборками, в том числе при обновлении из самого приложения.
-3. Иначе — ad-hoc, как раньше.
+1. **`DEVELOPER_ID`** is set — a Developer ID signature with the hardened runtime (see below).
+2. The keychain has the certificate **"Apollo Mixer Local Signing"** (or the one named in
+   `SIGNING_IDENTITY`) — it signs with that. The designated requirement is tied to the certificate
+   and doesn't change between builds, including updates from within the app itself.
+3. Otherwise — ad-hoc, as before.
 
-Сертификат создаётся один раз и только на этой машине:
+The certificate is created once and only on this machine:
 
 ```bash
 scripts/make-signing-cert.sh
 ```
 
-Скрипт делает самоподписанный сертификат для подписи кода и кладёт его в связку ключей входа.
-Доверять ему в системе не нужно: `security find-identity` покажет `CSSMERR_TP_NOT_TRUSTED`, это
-нормально. Если при первой подписи macOS спросит доступ к ключу, введите пароль входа и нажмите
-«Разрешить всегда». После перехода с ad-hoc на сертификат macOS спросит микрофон ещё один,
-последний раз. Не удаляйте и не пересоздавайте сертификат: новый сертификат — новое требование
-подписи. Если в списке «Конфиденциальность → Микрофон» висят старые записи, их можно сбросить:
+The script makes a self-signed code-signing certificate and puts it into the login keychain.
+The system doesn't need to trust it: `security find-identity` will show `CSSMERR_TP_NOT_TRUSTED`,
+and that's normal. If macOS asks for access to the key on the first signing, enter the login
+password and click "Always Allow". After switching from ad-hoc to the certificate, macOS asks for
+the microphone one more, final time. Don't delete or recreate the certificate: a new certificate is
+a new designated requirement. If there are stale entries in "Privacy → Microphone", you can reset
+them:
 
 ```bash
 tccutil reset Microphone local.apollomixer.app
 ```
 
-Проверить, что подпись стабильна: `codesign -d -r- build/ApolloMixer.app` должен показывать
-одинаковую строку `designated => … certificate leaf = H"…"` после любой пересборки.
+To check that the signature is stable: `codesign -d -r- build/ApolloMixer.app` must show the same
+`designated => … certificate leaf = H"…"` line after any rebuild.
 
-Другим людям такая сборка не подходит: Gatekeeper её не знает. Для раздачи нужен Developer ID.
+Such a build is not suitable for other people: Gatekeeper doesn't know it. A Developer ID is
+needed for distribution.
 
-### Developer ID и нотаризация (заготовка)
+### Developer ID and notarization (a stub)
 
-Нужен аккаунт Apple Developer. Если он появится:
+An Apple Developer account is required. If you get one:
 
 ```bash
 xcrun notarytool store-credentials apollo-notary --apple-id you@example.com --team-id TEAMID
 ```
 
 ```bash
-DEVELOPER_ID="Developer ID Application: Имя (TEAMID)" NOTARY_PROFILE=apollo-notary scripts/bundle.sh release
+DEVELOPER_ID="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=apollo-notary scripts/bundle.sh release
 ```
 
-С `DEVELOPER_ID` приложение и `apollo-mcp` подписываются с hardened runtime, timestamp и
-entitlements из `scripts/ApolloMixer.entitlements` (`audio-input` для входов Apollo и
-`disable-library-validation`, чтобы грузить чужие Audio Units в процесс). С `NOTARY_PROFILE`
-сборка ещё и уходит на нотаризацию (`notarytool submit --wait`), а билет пришивается
-`stapler staple`. Без этих переменных шаги пропускаются.
+With `DEVELOPER_ID`, the app and `apollo-mcp` are signed with the hardened runtime, a timestamp and
+the entitlements from `scripts/ApolloMixer.entitlements` (`audio-input` for the Apollo inputs and
+`disable-library-validation` to load third-party Audio Units into the process). With
+`NOTARY_PROFILE`, the build is also sent for notarization (`notarytool submit --wait`) and the
+ticket is stapled with `stapler staple`. Without these variables the steps are skipped.
 
-## Иконка
+## Icon
 
-Исходник — `Resources/AppIcon/make-icon.swift`, он рисует `Resources/AppIcon/AppIcon-1024.png`.
-`bundle.sh` делает из PNG `AppIcon.icns`. Перерисовать после правки скрипта:
+The source is `Resources/AppIcon/make-icon.swift`, which draws `Resources/AppIcon/AppIcon-1024.png`.
+`bundle.sh` turns the PNG into `AppIcon.icns`. To redraw after editing the script:
 
 ```bash
 swift Resources/AppIcon/make-icon.swift
 ```
 
-Тесты:
+## Tests
 
 ```bash
 swift test
 ```
 
-## Подключение ИИ
+## Localization
+
+UI strings are written in English in the source (`Text("Save")`, `String(localized: "…")`), and the
+English text is the localization key. Translations live in `Resources/Localization/<lang>.lproj/`:
+
+| File | What it holds |
+|---|---|
+| `Localizable.strings` | UI strings: `"English key" = "Translation";` |
+| `InfoPlist.strings` | System strings such as the microphone usage description |
+
+`scripts/bundle.sh` copies every `*.lproj` folder into the app's `Contents/Resources`. To add a
+language, create `Resources/Localization/<lang>.lproj/` with both files, add the language code to
+`CFBundleLocalizations` in `scripts/bundle.sh`, and rebuild. A string with no translation falls back
+to the English key. When run with `swift run` (no `.app` bundle) the app is always in English.
+
+Texts that are meant for the AI (MCP tool descriptions, tool errors and the action log) are English
+only and aren't localized.
+
+## Connecting an AI
 
 Claude Code:
 
@@ -117,26 +139,27 @@ Claude Code:
 claude mcp add --transport http --scope user apollo-mixer http://127.0.0.1:17410/mcp
 ```
 
-Для клиентов только со stdio (Claude Desktop) внутри `.app` лежит мост
-`Contents/MacOS/apollo-mcp`. Готовые строки есть в Настройках → ИИ.
+For stdio-only clients (Claude Desktop), the `.app` contains the bridge
+`Contents/MacOS/apollo-mcp`. Ready-made config lines are in Settings → AI.
 
-## Устройство проекта
+## Project layout
 
-| Путь | Что там |
+| Path | What's there |
 |---|---|
-| `Sources/ApolloMixerKit` | Связь с Engine, модель микшера, MCP, каталог плагинов, AU-хост, обновления |
-| `Sources/ApolloMixer` | Приложение SwiftUI |
-| `Sources/apollo-mcp` | Мост stdio → HTTP для MCP-клиентов |
-| `Tests/ApolloMixerKitTests` | Тесты (без железа: Engine подменяется) |
-| `scripts/` | Сборка `.app`, сертификат для подписи, entitlements |
-| `Resources/AppIcon` | Иконка: скрипт-исходник и PNG |
-| `docs/architecture.md` | Как устроено приложение: MCP, обновления, плагины, AU-хост |
+| `Sources/ApolloMixerKit` | Engine connection, the mixer model, MCP, the plugin catalog, the AU host, updates |
+| `Sources/ApolloMixer` | The SwiftUI app |
+| `Sources/apollo-mcp` | A stdio → HTTP bridge for MCP clients |
+| `Tests/ApolloMixerKitTests` | Tests (no hardware: the Engine is faked) |
+| `scripts/` | `.app` build, the signing certificate, entitlements |
+| `Resources/AppIcon` | The icon: the source script and the PNG |
+| `Resources/Localization` | Translations (`<lang>.lproj`) |
+| `docs/architecture.md` | How the app works: MCP, updates, plugins, the AU host |
 
-## Ограничения
+## Limitations
 
-- Плагины только в формате VST3 или CLAP пока не поддерживаются (хост работает с Audio Units).
-- Проверено на одном устройстве: Apollo Twin X Gen 2 по Thunderbolt.
+- Plugins that exist only as VST3 or CLAP aren't supported yet (the host works with Audio Units).
+- Tested on a single device: an Apollo Twin X Gen 2 over Thunderbolt.
 
-## Лицензия
+## License
 
 [MIT](LICENSE).

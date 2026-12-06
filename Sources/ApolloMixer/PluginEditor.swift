@@ -2,9 +2,9 @@ import AppKit
 import ApolloMixerKit
 import SwiftUI
 
-/// Окно плагина в слоте: питание, все параметры, замена и удаление.
-/// Родной интерфейс UAD рисует только Console. Для частых приборов здесь своя панель (`PluginPanels`),
-/// для остальных — параметры сеткой, как их отдаёт Engine.
+/// Plugin window for a slot: power, all parameters, replace and remove.
+/// Only Console draws the native UAD interface. Common devices get their own panel here (`PluginPanels`),
+/// the rest get their parameters as a grid, as the Engine reports them.
 struct PluginEditor: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -12,7 +12,7 @@ struct PluginEditor: View {
     @State private var filter = ""
     @State private var picking = false
     @State private var confirmRemove = false
-    /// «Все параметры» вместо панели. Общий выбор для всех окон: кто предпочитает сетку, тот везде.
+    /// "All parameters" instead of the panel. One choice shared by all windows: whoever prefers the grid gets it everywhere.
     @AppStorage("pluginEditorShowsGrid") private var showsGrid = false
 
     private var mixer: MixerState { app.mixer }
@@ -20,7 +20,7 @@ struct PluginEditor: View {
     private var displayName: String { engineName.hasPrefix("UAD ") ? String(engineName.dropFirst(4)) : engineName }
     private var isUnison: Bool { effectPath.contains("/preamps/") }
 
-    /// Своя панель, если плагин известен и все её обязательные параметры нашлись по именам.
+    /// Own panel, if the plugin is known and all of its required parameters were found by name.
     private func panel(_ parameters: [PluginParameter]) -> PanelBinding? {
         PluginPanels.binding(effectName: engineName, isUnison: isUnison, parameters: parameters.map { ($0.index, $0.name) })
     }
@@ -30,11 +30,11 @@ struct PluginEditor: View {
             header
             Divider()
             if mixer.connection != .connected {
-                placeholder("Нет связи с Engine", system: "bolt.horizontal.circle")
+                placeholder(String(localized: "No connection to the Engine"), system: "bolt.horizontal.circle")
             } else if engineName.isEmpty {
                 VStack(spacing: 12) {
-                    placeholder("Слот пуст", system: "square.dashed")
-                    Button("Поставить плагин…") { picking = true }
+                    placeholder(String(localized: "Slot is empty"), system: "square.dashed")
+                    Button("Put in a plugin…") { picking = true }
                         .popover(isPresented: $picking) { picker }
                 }
                 .frame(maxHeight: .infinity)
@@ -50,26 +50,26 @@ struct PluginEditor: View {
         .frame(minWidth: 420, idealWidth: 640, minHeight: 300, idealHeight: 520)
         .background(Theme.panel)
         .preferredColorScheme(.dark)
-        .navigationTitle(engineName.isEmpty ? "Плагин" : "\(displayName) — \(location)")
-        .alert("Убрать \(displayName) из слота?", isPresented: $confirmRemove) {
-            Button("Убрать", role: .destructive) { app.setPlugin(nil, at: effectPath) }
-            Button("Отмена", role: .cancel) {}
+        .navigationTitle(engineName.isEmpty ? String(localized: "Plugin") : "\(displayName) — \(location)")
+        .alert("Remove \(displayName) from the slot?", isPresented: $confirmRemove) {
+            Button("Remove", role: .destructive) { app.setPlugin(nil, at: effectPath) }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Настройки плагина в слоте будут потеряны.")
+            Text("The plugin settings in the slot will be lost.")
         }
     }
 
-    /// «ANALOG 1 · слот 2» или «ANALOG 1 · Unison».
+    /// "ANALOG 1 · slot 2" or "ANALOG 1 · Unison".
     private var location: String {
         let parts = effectPath.split(separator: "/")
         guard let inputIndex = parts.firstIndex(of: "inputs").flatMap({ Int(parts[$0 + 1]) }) else { return effectPath }
         let channel = mixer.inputName(inputIndex)
         if isUnison { return "\(channel) · Unison" }
-        let slot = parts.last.flatMap { Int($0) }.map { "слот \($0 + 1)" } ?? ""
+        let slot = parts.last.flatMap { Int($0) }.map { String(localized: "slot \($0 + 1)") } ?? ""
         return "\(channel) · \(slot)"
     }
 
-    // MARK: - Шапка
+    // MARK: - Header
 
     private var header: some View {
         let power = mixer.bool(effectPath + "/Power")
@@ -87,10 +87,10 @@ struct PluginEditor: View {
                         .background(Circle().fill(power ? Theme.power : Theme.well))
                 }
                 .buttonStyle(.plain)
-                .help(power ? "Выключить плагин" : "Включить плагин")
+                .help(power ? String(localized: "Turn the plugin off") : String(localized: "Turn the plugin on"))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(engineName.isEmpty ? "Пустой слот" : displayName)
+                Text(engineName.isEmpty ? String(localized: "Empty slot") : displayName)
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(power || engineName.isEmpty ? Theme.text : Theme.label)
                 HStack(spacing: 8) {
@@ -109,24 +109,24 @@ struct PluginEditor: View {
                     Button {
                         showsGrid.toggle()
                     } label: {
-                        Label(showsGrid ? "Панель" : "Все параметры", systemImage: showsGrid ? "dial.medium" : "square.grid.3x3")
+                        Label(showsGrid ? String(localized: "Panel") : String(localized: "All parameters"), systemImage: showsGrid ? "dial.medium" : "square.grid.3x3")
                     }
-                    .help(showsGrid ? "Показать панель прибора" : "Показать все параметры сеткой")
+                    .help(showsGrid ? String(localized: "Show the instrument panel") : String(localized: "Show all parameters as a grid"))
                 }
                 if all.count > 12, !hasPanel || showsGrid {
-                    TextField("Параметр", text: $filter)
+                    TextField("Parameter", text: $filter)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 140)
                 }
                 PluginPresetMenu(effectPath: effectPath, engineName: engineName)
-                Button("Заменить…") { picking = true }
+                Button("Replace…") { picking = true }
                     .popover(isPresented: $picking) { picker }
                 Button {
                     confirmRemove = true
                 } label: {
                     Image(systemName: "trash")
                 }
-                .help("Убрать плагин из слота")
+                .help("Remove the plugin from the slot")
             }
         }
         .controlSize(.small)
@@ -142,7 +142,7 @@ struct PluginEditor: View {
         }
     }
 
-    // MARK: - Параметры
+    // MARK: - Parameters
 
     private var parameters: some View {
         let all = mixer.pluginParameters(effectPath)
@@ -152,7 +152,7 @@ struct PluginEditor: View {
         let groups = ParameterGrouping.group(visible.map { ($0.index, $0.name) })
         return ScrollView {
             if all.isEmpty {
-                placeholder("Параметры ещё не пришли от Engine", system: "hourglass")
+                placeholder(String(localized: "Parameters haven't arrived from the Engine yet"), system: "hourglass")
                     .padding(.top, 40)
             }
             LazyVStack(alignment: .leading, spacing: 14) {
@@ -184,7 +184,7 @@ struct PluginEditor: View {
     }
 }
 
-/// Одна ручка или переключатель параметра.
+/// A single knob or switch for a parameter.
 struct ParameterCell: View {
     @Environment(AppModel.self) private var app
     let parameter: PluginParameter
@@ -219,7 +219,7 @@ struct ParameterCell: View {
     private func control(_ mixer: MixerState) -> some View {
         let choices = parameter.choices
         if choices.count == 2 {
-            // Вкл/выкл и подобные: одна кнопка-переключатель.
+            // On/off and similar: a single toggle button.
             let on = parameter.choiceIndex == 1
             ChipToggle(title: choices[parameter.choiceIndex ?? 0].trimmingCharacters(in: .whitespaces), isOn: on, tint: Theme.power) {
                 mixer.setPluginParameter(parameter.path, normalized: on ? 0 : 1)
@@ -256,7 +256,7 @@ struct ParameterCell: View {
             ) { value in
                 mixer.setParameterValue(parameter.path, normalized: value)
             }
-            .help("Тяните вверх/вниз, ⌥ — точнее")
+            .help("Drag up/down, ⌥ for finer control")
         }
     }
 }

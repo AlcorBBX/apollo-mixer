@@ -1,21 +1,21 @@
 import ApolloMixerKit
 import SwiftUI
 
-/// Вкладки над микшером, как в Console: основной микс и миксы выходов (HP, LINE 3/4).
-/// `selection` — `nil` для основного микса или `OutputMix.id` (`cue1`…).
+/// Tabs above the mixer, as in Console: the main mix and the output mixes (HP, LINE 3/4).
+/// `selection` — `nil` for the main mix or `OutputMix.id` (`cue1`…).
 struct MixTabBar: View {
     @Environment(MixerState.self) private var mixer
     @Binding var selection: String?
 
     var body: some View {
         HStack(spacing: 4) {
-            tab(title: "МИКС", subtitle: nil, isSelected: selection == nil) { selection = nil }
+            tab(title: String(localized: "MIX"), subtitle: nil, isSelected: selection == nil) { selection = nil }
             ForEach(mixer.outputMixes) { mix in
                 let source = mixer.source(of: mix)
                 tab(title: mix.name, subtitle: source.title, isSelected: selection == mix.id) { selection = mix.id }
                     .help(source == .cue
-                          ? "\(mix.name) слушает свой микс (CUE)"
-                          : "\(mix.name) сейчас слушает основной микс (MIX)")
+                          ? String(localized: "\(mix.name) listens to its own mix (CUE)")
+                          : String(localized: "\(mix.name) is currently listening to the main mix (MIX)"))
             }
             Spacer()
         }
@@ -43,7 +43,7 @@ struct MixTabBar: View {
     }
 }
 
-/// Микс одного выхода: посылы всех полос и AUX-возвратов как фейдеры с pan и mute.
+/// Mix of a single output: sends of all strips and AUX returns as faders with pan and mute.
 struct OutputMixBody: View {
     @Environment(MixerState.self) private var mixer
     let mix: OutputMix
@@ -74,7 +74,7 @@ struct OutputMixBody: View {
     }
 }
 
-/// Плашка «выход слушает основной микс»: правки посылов не слышны, пока источник MIX.
+/// "The output listens to the main mix" banner: send edits aren't audible while the source is MIX.
 private struct SourceHint: View {
     @Environment(MixerState.self) private var mixer
     let mix: OutputMix
@@ -82,10 +82,10 @@ private struct SourceHint: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "info.circle")
-            Text("\(mix.name) сейчас слушает основной микс (MIX). Правки здесь будут слышны после переключения на CUE.")
+            Text("\(mix.name) is currently listening to the main mix (MIX). Edits here will be audible after switching to CUE.")
                 .font(.system(size: 11))
             Spacer()
-            Button("Слушать CUE") { mixer.set(mix.outputPath + "/MixInSource", .string(OutputMixSource.cue.rawValue)) }
+            Button("Listen to CUE") { mixer.set(mix.outputPath + "/MixInSource", .string(OutputMixSource.cue.rawValue)) }
                 .controlSize(.small)
         }
         .foregroundStyle(Theme.text)
@@ -95,7 +95,7 @@ private struct SourceHint: View {
     }
 }
 
-/// Посыл одной полосы в микс выхода.
+/// Send of a single strip into the output mix.
 struct CueSendStrip: View {
     @Environment(MixerState.self) private var mixer
     let node: String
@@ -114,9 +114,9 @@ struct CueSendStrip: View {
                 Knob(value: ((mixer.double(send + "/Pan") ?? 0) + 1) / 2, size: 30, tint: Theme.power, bipolar: true, resetValue: 0.5) { v in
                     mixer.set(send + "/Pan", .number((v * 2 - 1).rounded(toPlaces: 2)), continuous: true)
                 }
-                .help("Pan в этом миксе")
+                .help("Pan in this mix")
             } else {
-                Text("стерео")
+                Text("stereo")
                     .font(.system(size: 9))
                     .foregroundStyle(Theme.label)
                     .frame(height: 30)
@@ -125,7 +125,7 @@ struct CueSendStrip: View {
             ChipToggle(title: "M", isOn: muted, tint: Theme.danger) {
                 mixer.set(send + "/Bypass", .bool(!muted), continuous: true)
             }
-            .help("Mute посыла: только в этом миксе")
+            .help("Send mute: this mix only")
 
             VStack(spacing: 4) {
                 HStack(alignment: .bottom, spacing: 6) {
@@ -156,7 +156,7 @@ struct CueSendStrip: View {
     }
 }
 
-/// Мастер микса выхода: источник MIX/CUE, моно, PRE/POST, метры выхода, копия основного микса.
+/// Output mix master: MIX/CUE source, mono, PRE/POST, output meters, copy of the main mix.
 struct OutputMixMaster: View {
     @Environment(MixerState.self) private var mixer
     let mix: OutputMix
@@ -177,7 +177,7 @@ struct OutputMixMaster: View {
             .frame(width: 20)
             .frame(maxHeight: .infinity)
 
-            SectionLabel(text: "ИСТОЧНИК")
+            SectionLabel(text: String(localized: "SOURCE"))
             HStack(spacing: 4) {
                 ForEach(OutputMixSource.allCases, id: \.self) { option in
                     ChipToggle(title: option.title, isOn: source == option, tint: option == .cue ? Theme.power : Theme.accent) {
@@ -185,7 +185,7 @@ struct OutputMixMaster: View {
                     }
                 }
             }
-            .help("MIX — выход слушает основной микс, CUE — этот микс")
+            .help("MIX — the output listens to the main mix, CUE — to this mix")
 
             ChipToggle(title: "MONO", isOn: mixer.bool(mix.outputPath + "/MixToMono")) {
                 mixer.set(mix.outputPath + "/MixToMono", .bool(!mixer.bool(mix.outputPath + "/MixToMono")))
@@ -193,32 +193,32 @@ struct OutputMixMaster: View {
             ChipToggle(title: post ? "POST" : "PRE", isOn: post, tint: Theme.power) {
                 mixer.set(mix.postFaderPath, .bool(!post))
             }
-            .help("Посылы в \(mix.name) до или после фейдера полосы")
+            .help("Sends to \(mix.name) before or after the strip fader")
 
-            Button("Копировать основной микс") { confirmCopy = true }
+            Button("Copy main mix") { confirmCopy = true }
                 .controlSize(.small)
-                .help("Уровни, pan и mute основного микса станут посылами этого микса")
+                .help("Levels, pan and mute of the main mix will become the sends of this mix")
         }
         .padding(10)
         .frame(width: 130)
         .background(RoundedRectangle(cornerRadius: 6).fill(Theme.strip))
         .agentTouch(mix.outputPath + "/")
-        .alert("Скопировать основной микс в \(mix.name)?", isPresented: $confirmCopy) {
-            Button("Копировать") {
+        .alert("Copy the main mix to \(mix.name)?", isPresented: $confirmCopy) {
+            Button("Copy") {
                 for (path, value) in mixer.copyMainMixWrites(to: mix) {
                     mixer.set(path, value, continuous: !path.hasSuffix("/Bypass"))
                 }
             }
-            Button("Отмена", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text(source == .cue
-                 ? "Текущие посылы будут заменены, и это сразу будет слышно на выходе \(mix.name)."
-                 : "Текущие посылы будут заменены.")
+                 ? String(localized: "The current sends will be replaced, and you will hear it on the \(mix.name) output right away.")
+                 : String(localized: "The current sends will be replaced."))
         }
     }
 }
 
-/// Переключатель MAIN/ALT в мониторной секции. На Twin X ALT один — выход LINE 3/4.
+/// MAIN/ALT switch in the monitor section. On Twin X there is a single ALT — the LINE 3/4 output.
 struct AltMonitorControl: View {
     @Environment(MixerState.self) private var mixer
     @State private var confirmAssign = false
@@ -228,9 +228,9 @@ struct AltMonitorControl: View {
         if alt.isAvailable {
             VStack(spacing: 6) {
                 if alt.enabled.isEmpty {
-                    Button("Назначить ALT…") { confirmAssign = true }
+                    Button("Assign ALT…") { confirmAssign = true }
                         .controlSize(.small)
-                        .help("Сделать \(altName(alt)) вторыми мониторами (ALT)")
+                        .help("Make \(altName(alt)) the second monitors (ALT)")
                 } else {
                     HStack(spacing: 4) {
                         ForEach(0..<alt.choices, id: \.self) { choice in
@@ -239,7 +239,7 @@ struct AltMonitorControl: View {
                             }
                         }
                     }
-                    .help("Какие мониторы звучат")
+                    .help("Which monitors play")
                     if let output = alt.enabled.first {
                         let trim = "/devices/0/outputs/\(output)/AltMonTrim"
                         HStack(spacing: 6) {
@@ -253,22 +253,22 @@ struct AltMonitorControl: View {
                                     .foregroundStyle(Theme.text)
                             }
                         }
-                        .help("Подстройка уровня ALT-мониторов")
+                        .help("Fine-tune the ALT monitor level")
                     }
                 }
             }
             .contextMenu {
                 if !alt.enabled.isEmpty {
-                    Button("Вернуть \(altName(alt)) обычным выходом") { unassign(alt) }
+                    Button("Return \(altName(alt)) to a normal output") { unassign(alt) }
                 }
             }
-            .alert("Сделать \(altName(alt)) ALT-мониторами?", isPresented: $confirmAssign) {
-                Button("Назначить") {
+            .alert("Make \(altName(alt)) the ALT monitors?", isPresented: $confirmAssign) {
+                Button("Assign") {
                     if let output = alt.outputs.first { mixer.set("/devices/0/outputs/\(output)/AltMonEnabled", .bool(true)) }
                 }
-                Button("Отмена", role: .cancel) {}
+                Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Выход \(altName(alt)) будет звучать как вторые мониторы с общей громкостью MONITOR. Его отдельный микс (cue) на это время выключится. Вернуть можно правым кликом по переключателю.")
+                Text("Output \(altName(alt)) will play as the second monitors with the shared MONITOR volume. Its separate (cue) mix will be switched off meanwhile. You can revert with a right-click on the switch.")
             }
         }
     }

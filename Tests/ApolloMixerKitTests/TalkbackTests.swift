@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// ANALOG 1 (MON), ANALOG 2 (REC), VIRTUAL 1/2 (стерео, MON) и TALKBACK с посылами.
+/// ANALOG 1 (MON), ANALOG 2 (REC), VIRTUAL 1/2 (stereo, MON) and TALKBACK with sends.
 @MainActor
 private func makeMixer() -> MixerState {
     let mixer = MixerState()
@@ -55,19 +55,19 @@ private func makeMixer() -> MixerState {
 
     mixer.setAllInsertPrint(.mon)
     #expect(mixer.globalInsertPrint == .mon)
-    // Talkback общим переключателем не трогается.
+    // Talkback isn't touched by the global switch.
     #expect(mixer.bool("/devices/0/inputs/20/RecordPreEffects"))
 }
 
 @MainActor @Test func snapshotReportsTalkbackAndPrint() {
     let mixer = makeMixer()
     let toolbox = MixerToolbox(mixer: mixer, catalog: PluginCatalog())
-    guard case .object(let state) = toolbox.stateSnapshot() else { Issue.record("нет объекта"); return }
+    guard case .object(let state) = toolbox.stateSnapshot() else { Issue.record("no object"); return }
     #expect(state["inserts_print_all"] == .string("mixed"))
-    guard case .object(let talkback)? = state["talkback"] else { Issue.record("нет talkback"); return }
+    guard case .object(let talkback)? = state["talkback"] else { Issue.record("no talkback"); return }
     #expect(talkback["talk"] == .bool(false))
     #expect(talkback["level_db"] == .number(-6))
-    guard case .object(let sends)? = talkback["sends_db"] else { Issue.record("нет посылов"); return }
+    guard case .object(let sends)? = talkback["sends_db"] else { Issue.record("no sends"); return }
     #expect(sends["HP"] == .number(-6))
     #expect(sends["CUE 3"] == nil)
     #expect(toolbox.tools().contains { $0.name == "set_talkback" })

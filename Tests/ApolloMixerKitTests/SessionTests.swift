@@ -2,7 +2,7 @@ import ApolloMixerKit
 import Foundation
 import Testing
 
-// MARK: - Кодирование команд записи
+// MARK: - Encoding write commands
 
 @Test func setFrameMatchesConsole() {
     let command = MixerCommand(
@@ -36,7 +36,7 @@ import Testing
 // MARK: - JSONValue
 
 @Test func hugeIntegerDoesNotTrap() {
-    // AppCommand.max и MeterPulse.max на корне Engine: 9.223372036854776e18.
+    // AppCommand.max and MeterPulse.max at the Engine root: 9.223372036854776e18.
     #expect(JSONValue.number(9.223372036854776e18).rendered() == "9.223372036854776e+18")
     #expect(JSONValue.number(49).rendered() == "49")
     #expect(JSONValue.number(-144).rendered() == "-144")
@@ -73,7 +73,7 @@ import Testing
     #expect(PropertyTree.propertyPath(fromMessagePath: "/devices/0/inputs/0/Pad/enabled") == nil)
 }
 
-// MARK: - EngineSession на поддельном Engine
+// MARK: - EngineSession on a fake Engine
 
 @Test func sessionSetSendsFuncIDAndContext() async throws {
     let server = MockEngine()

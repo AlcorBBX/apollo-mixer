@@ -1,9 +1,9 @@
 import Foundation
 
-// Мост MCP stdio → Apollo Mixer (Streamable HTTP на 127.0.0.1).
-// Нужен клиентам, которые умеют запускать только stdio-серверы (Claude Desktop).
-// Каждая строка stdin — JSON-RPC сообщение; ответ приложения пишется строкой в stdout.
-// Порт: аргумент `--port N` или переменная APOLLO_MCP_PORT, по умолчанию 17410.
+// MCP stdio → Apollo Mixer bridge (Streamable HTTP on 127.0.0.1).
+// Needed by clients that can only launch stdio servers (Claude Desktop).
+// Every stdin line is a JSON-RPC message; the app's reply is written as a line to stdout.
+// Port: the `--port N` argument or the APOLLO_MCP_PORT variable, 17410 by default.
 
 setvbuf(stdout, nil, _IOLBF, 0)
 
@@ -22,7 +22,7 @@ final class Reply: @unchecked Sendable {
     var error: Error?
 }
 
-/// Синхронный POST: мосту некуда спешить, сообщения идут по одному.
+/// Synchronous POST: the bridge has nowhere to hurry, messages go one at a time.
 func post(_ request: URLRequest, using session: URLSession) -> Reply {
     let reply = Reply()
     let semaphore = DispatchSemaphore(value: 0)
@@ -39,7 +39,7 @@ func post(_ request: URLRequest, using session: URLSession) -> Reply {
 var sessionID: String?
 
 let configuration = URLSessionConfiguration.ephemeral
-configuration.timeoutIntervalForRequest = 120 // подтверждение человеком может ждать до минуты
+configuration.timeoutIntervalForRequest = 120 // a human confirmation can wait up to a minute
 let urlSession = URLSession(configuration: configuration)
 
 func writeLine(_ text: String) {
@@ -69,7 +69,7 @@ while let line = readLine(strippingNewline: true) {
 
     let reply = post(request, using: urlSession)
     if let error = reply.error {
-        if id != nil { writeLine(errorReply(id: id, message: "Apollo Mixer не отвечает на 127.0.0.1:\(port). Запусти приложение. (\(error.localizedDescription))")) }
+        if id != nil { writeLine(errorReply(id: id, message: "Apollo Mixer is not responding at 127.0.0.1:\(port). Start the app. (\(error.localizedDescription))")) }
         continue
     }
     guard let http = reply.response else { continue }

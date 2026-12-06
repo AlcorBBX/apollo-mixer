@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 public enum PluginFormat: String, Sendable, CaseIterable, Codable {
-    /// Плагин UAD, который Engine грузит в DSP Apollo.
+    /// A UAD plugin that the Engine loads into the Apollo DSP.
     case uad = "UAD"
     case au = "AU"
     case vst3 = "VST3"
@@ -11,10 +11,10 @@ public enum PluginFormat: String, Sendable, CaseIterable, Codable {
     case clap = "CLAP"
 }
 
-/// Сведения о UAD-плагине из `/plugins/N` в Engine.
+/// Information about a UAD plugin from `/plugins/N` in the Engine.
 public struct UADPluginInfo: Sendable, Hashable, Codable {
     public var engineIndex: Int
-    /// Точное имя для записи в `effects/S/EffectName`.
+    /// The exact name for writing to `effects/S/EffectName`.
     public var engineName: String
     public var unison: Bool
     public var authorized: Bool
@@ -23,14 +23,14 @@ public struct UADPluginInfo: Sendable, Hashable, Codable {
     public var demoDaysRemaining: Int
     public var status: String
 
-    /// Можно ли сейчас поставить в слот Apollo, не упираясь в лицензию.
+    /// Whether it can be put into an Apollo slot right now without running into the license.
     public var isUsable: Bool { authorized || demoing }
 
     public var licenseText: String {
-        if authorized { return "куплен" }
-        if demoing { return "демо, осталось дней: \(demoDaysRemaining)" }
-        if demoAvailable { return "можно включить демо" }
-        return status.isEmpty ? "нет лицензии" : status
+        if authorized { return String(localized: "owned") }
+        if demoing { return String(localized: "demo, days left: \(demoDaysRemaining)") }
+        if demoAvailable { return String(localized: "demo can be started") }
+        return status.isEmpty ? String(localized: "no license") : status
     }
 }
 
@@ -43,15 +43,15 @@ public struct PluginEntry: Identifiable, Sendable, Hashable, Codable {
     public var version: String?
     public var path: String?
     public var uad: UADPluginInfo?
-    /// Для AU: type, subtype, manufacturer — по ним хост создаёт плагин.
+    /// For AU: type, subtype, manufacturer — the host creates the plugin from them.
     public var componentCodes: [UInt32]?
-    /// Для AU: эффект (обрабатывает звук) или инструмент/MIDI. Хост ставит только эффекты.
+    /// For AU: an effect (processes sound) or an instrument/MIDI. The host only loads effects.
     public var isAudioEffect: Bool {
         guard let type = componentCodes?.first else { return false }
         return type == kAudioUnitType_Effect || type == kAudioUnitType_MusicEffect
     }
-    /// Готовая строка для поиска: нижний регистр, без диакритики. Считается один раз при создании,
-    /// иначе каждый символ в поиске заново склеивал и переводил в нижний регистр 1000+ строк.
+    /// A ready-made search string: lowercase, without diacritics. Computed once at creation,
+    /// otherwise every keystroke in the search re-joined and lowercased 1000+ strings.
     public private(set) var searchKey: String = ""
 
     public init(id: String, name: String, vendor: String, format: PluginFormat, category: String? = nil, version: String? = nil, path: String? = nil, uad: UADPluginInfo? = nil) {
@@ -70,15 +70,15 @@ public struct PluginEntry: Identifiable, Sendable, Hashable, Codable {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).lowercased()
     }
 
-    /// Только UAD работает на DSP Apollo. Сторонние плагины — процессор компьютера,
-    /// их можно будет вешать только когда у приложения появится свой хост.
+    /// Only UAD runs on the Apollo DSP. Third-party plugins use the computer's CPU,
+    /// they can be hung only once the app has a host of its own.
     public var runsOnApolloDSP: Bool { format == .uad }
 
     public func matches(_ query: String) -> Bool {
         matches(words: Self.queryWords(query))
     }
 
-    /// Слова запроса уже приведены `queryWords`: так их считают один раз на весь поиск, а не на запись.
+    /// The query words are already normalized by `queryWords`: so they're computed once per search, not per entry.
     public func matches(words: [String]) -> Bool {
         words.allSatisfy { searchKey.contains($0) }
     }
@@ -88,14 +88,14 @@ public struct PluginEntry: Identifiable, Sendable, Hashable, Codable {
     }
 }
 
-/// Сканеры. Ничего не загружают в процесс: только читают Info.plist, moduleinfo.json и реестр AU.
+/// Scanners. They load nothing into the process: they only read Info.plist, moduleinfo.json and the AU registry.
 public enum PluginScanner {
     public static var standardFolders: [URL] {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return [URL(fileURLWithPath: "/Library/Audio/Plug-Ins"), home.appendingPathComponent("Library/Audio/Plug-Ins")]
     }
 
-    /// UAD из ответа `get /plugins?recursive=1`.
+    /// UAD from the reply to `get /plugins?recursive=1`.
     public static func uadEntries(from node: JSONValue) -> [PluginEntry] {
         guard case .object(let root) = node, case .object(let children)? = root["children"] else { return [] }
         var result: [PluginEntry] = []
@@ -129,7 +129,7 @@ public enum PluginScanner {
         return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// Audio Units из системного реестра: то же, что видят Logic и FL Studio, включая AUv3 из приложений.
+    /// Audio Units from the system registry: the same as Logic and FL Studio see, including AUv3 from apps.
     public static func audioUnits() -> [PluginEntry] {
         let manager = AVAudioUnitComponentManager.shared()
         let components = manager.components(matching: AudioComponentDescription())
@@ -139,7 +139,7 @@ public enum PluginScanner {
             let description = component.audioComponentDescription
             let id = "au:\(fourCC(description.componentType)):\(fourCC(description.componentSubType)):\(fourCC(description.componentManufacturer))"
             guard seen.insert(id).inserted else { continue }
-            // Системные конвертеры, выходы и миксеры — не плагины.
+            // System converters, outputs and mixers aren't plugins.
             let skipTypes: Set<OSType> = [kAudioUnitType_Output, kAudioUnitType_FormatConverter, kAudioUnitType_Mixer, kAudioUnitType_Panner, kAudioUnitType_OfflineEffect]
             if skipTypes.contains(description.componentType) { continue }
             var entry = PluginEntry(
@@ -157,7 +157,7 @@ public enum PluginScanner {
         return result
     }
 
-    /// VST3, VST2 и CLAP по папкам. Вложенные папки тоже: многие вендоры кладут плагины в подпапку.
+    /// VST3, VST2 and CLAP by folders. Nested folders too: many vendors put plugins in a subfolder.
     public static func bundles(in folders: [URL] = standardFolders) -> [PluginEntry] {
         let fileManager = FileManager.default
         var result: [PluginEntry] = []
@@ -206,7 +206,7 @@ public enum PluginScanner {
         )
     }
 
-    /// `Contents/Resources/moduleinfo.json` из VST3 SDK 3.7+: там вендор и подкатегории без загрузки плагина.
+    /// `Contents/Resources/moduleinfo.json` from VST3 SDK 3.7+: it has the vendor and subcategories without loading the plugin.
     static func vst3ModuleInfo(_ url: URL) -> (vendor: String?, category: String?)? {
         let file = url.appendingPathComponent("Contents/Resources/moduleinfo.json")
         guard let data = try? Data(contentsOf: file),
@@ -247,7 +247,7 @@ public enum PluginScanner {
     }
 }
 
-/// Все плагины на компьютере: UAD из Engine и сторонние из системных папок.
+/// All plugins on the computer: UAD from the Engine and third-party ones from the system folders.
 @MainActor
 @Observable
 public final class PluginCatalog {
@@ -267,7 +267,7 @@ public final class PluginCatalog {
         formatCounts = Dictionary(grouping: list, by: \.format).mapValues(\.count)
     }
 
-    /// Счётчики по форматам, считаются при сканировании.
+    /// Counters by format, computed during scanning.
     public private(set) var formatCounts: [PluginFormat: Int] = [:]
 
     public func counts() -> [PluginFormat: Int] { formatCounts }
@@ -282,7 +282,7 @@ public final class PluginCatalog {
         }
     }
 
-    /// UAD-плагин по имени: точное имя Engine, имя без «UAD », затем единственное частичное совпадение.
+    /// A UAD plugin by name: the exact Engine name, the name without "UAD ", then a single partial match.
     public func uadPlugin(named query: String) -> PluginEntry? {
         let lower = query.lowercased().trimmingCharacters(in: .whitespaces)
         let list = uad

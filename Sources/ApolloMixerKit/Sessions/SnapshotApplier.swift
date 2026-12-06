@@ -1,56 +1,56 @@
 import Foundation
 
-/// Итог применения снимка, пресета или шага истории.
+/// Result of applying a snapshot, a preset or a history step.
 public struct ApplyReport: Sendable, Equatable {
     public var applied = 0
-    /// Записи, которые Engine отклонил: «путь: ошибка».
+    /// Writes the Engine rejected: "path: error".
     public var failed: [String] = []
-    /// Свойства из снимка, которых нет в этом микшере.
+    /// Properties from the snapshot that this mixer doesn't have.
     public var missing = 0
-    /// Сознательно пропущенное (48V без подтверждения).
+    /// Deliberately skipped (48V without confirmation).
     public var skipped: [String] = []
-    /// Слоты, где Engine не поставил плагин (нет лицензии, не хватило DSP).
+    /// Slots where the Engine didn't load a plugin (no license, not enough DSP).
     public var pluginFailures: [String] = []
-    /// Записанные пути — для подсветки в UI.
+    /// Written paths — for highlighting in the UI.
     public var paths: [String] = []
 
     public var isClean: Bool { failed.isEmpty && pluginFailures.isEmpty }
 
     public var summary: String {
-        var parts = [applied == 0 ? "изменений нет" : "изменено \(applied)"]
-        if !pluginFailures.isEmpty { parts.append("плагины не встали: \(pluginFailures.joined(separator: ", "))") }
-        if !failed.isEmpty { parts.append("ошибок \(failed.count)") }
-        if !skipped.isEmpty { parts.append("пропущено: \(skipped.joined(separator: ", "))") }
-        if missing > 0 { parts.append("нет в микшере: \(missing)") }
+        var parts = [applied == 0 ? String(localized: "no changes") : String(localized: "changed \(applied)")]
+        if !pluginFailures.isEmpty { parts.append(String(localized: "plugins failed to load: \(pluginFailures.joined(separator: ", "))")) }
+        if !failed.isEmpty { parts.append(String(localized: "errors: \(failed.count)")) }
+        if !skipped.isEmpty { parts.append(String(localized: "skipped: \(skipped.joined(separator: ", "))")) }
+        if missing > 0 { parts.append(String(localized: "not in the mixer: \(missing)")) }
         return parts.joined(separator: "; ")
     }
 }
 
 extension MixerState {
-    /// Текущие значения всего, что входит в снимок.
+    /// Current values of everything that belongs in the snapshot.
     public func captureSnapshotValues() -> [String: JSONValue] {
         SnapshotScope.capture(properties.mapValues(\.value))
     }
 
-    /// Разница между микшером и целевыми значениями (без записи).
+    /// The difference between the mixer and the target values (without writing).
     public func diff(to target: [String: JSONValue]) -> SnapshotDiff {
         SnapshotDiff.compute(current: properties.mapValues(\.value), target: target)
     }
 
-    /// Приводит микшер к целевым значениям, записывая только разницу.
+    /// Brings the mixer to the target values, writing only the difference.
     ///
-    /// Порядок: стерео и тип входа → смена плагинов (с ожиданием загрузки и перечитыванием слота) →
-    /// второй расчёт разницы → обычные значения и параметры плагинов. Параметры нового плагина
-    /// появляются только после загрузки, поэтому их разница считается заново.
+    /// Order: stereo and input type → plugin swaps (waiting for the load and re-reading the slot) →
+    /// a second difference computation → ordinary values and plugin parameters. A new plugin's parameters
+    /// appear only after it loads, so their difference is computed again.
     ///
     /// - Parameters:
-    ///   - recordAs: подпись шага истории; `nil` — не писать в историю (сама отмена/повтор).
-    ///   - allowPhantom: можно ли включать 48V. Если нет — такие записи пропускаются и попадают в `skipped`.
+    ///   - recordAs: the history step label; `nil` — don't write to the history (the undo/redo itself).
+    ///   - allowPhantom: whether 48V may be turned on. If not, such writes are skipped and land in `skipped`.
     public func applyValues(_ target: [String: JSONValue], recordAs historyLabel: String?, source: WriteSource = .user,
                             allowPhantom: Bool = false) async -> ApplyReport {
         var report = ApplyReport()
         guard connection == .connected else {
-            report.failed.append("нет связи с Engine")
+            report.failed.append(String(localized: "no connection to the Engine"))
             return report
         }
         var before: [String: JSONValue] = [:]
@@ -86,7 +86,7 @@ extension MixerState {
         if !first.structure.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
 
         if !first.plugins.isEmpty {
-            // Параметры старых плагинов — в «до», чтобы отмена вернула их вместе с плагином.
+            // Old plugins' parameters go into "before", so that undo restores them together with the plugin.
             for change in first.plugins {
                 let node = String(change.path.dropLast("/EffectName".count))
                 for (key, info) in properties where key.hasPrefix(node + "/parameters/") && key.hasSuffix("/NormalizedValue") {
@@ -106,7 +106,7 @@ extension MixerState {
             }
         }
 
-        // Второй проход: после загрузки плагинов у слотов есть параметры.
+        // Second pass: after the plugins load, the slots have parameters.
         let second = first.plugins.isEmpty && first.structure.isEmpty ? first : diff(to: target)
         if second.missing.count > report.missing { report.missing = second.missing.count }
         for change in second.values { await send(change) }
@@ -124,20 +124,20 @@ extension MixerState {
         if before[change.path] == nil, let old = change.old { before[change.path] = old }
     }
 
-    /// Как значение уходит в Engine. `SendPostFader` читается как bool, а пишется 0/1 — так делает Console.
+    /// How a value goes to the Engine. `SendPostFader` is read as a bool but written as 0/1 — that's what Console does.
     nonisolated static func wireValue(_ path: String, _ value: JSONValue) -> JSONValue {
         if path.hasSuffix("/SendPostFader"), let flag = value.boolValue { return .number(flag ? 1 : 0) }
         return value
     }
 
-    // MARK: - Отмена и повтор
+    // MARK: - Undo and redo
 
     public var canUndo: Bool { history.canUndo }
     public var canRedo: Bool { history.canRedo }
     public var undoLabel: String? { history.undoStack.last?.label }
     public var redoLabel: String? { history.redoStack.last?.label }
 
-    /// Отменяет последний шаг: возвращает значения «до». Сама отмена в историю не пишется.
+    /// Undoes the last step: restores the "before" values. The undo itself isn't written to the history.
     @discardableResult
     public func undo() async -> ApplyReport? {
         guard let entry = history.popUndo() else { return nil }
@@ -151,7 +151,7 @@ extension MixerState {
     }
 
     private func applyHistory(_ values: [String: JSONValue]) async -> ApplyReport {
-        // 48V через отмену не включается без человека: шаг «выключил 48V» отменяется явно, кнопкой.
+        // 48V isn't turned on by undo without a person: the "turned 48V off" step is undone explicitly, with a button.
         await applyValues(values, recordAs: nil, allowPhantom: false)
     }
 }

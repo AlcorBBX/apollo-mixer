@@ -1,12 +1,12 @@
 import Foundation
 
-/// Пресет полосы: преамп, Unison и вставки с параметрами. Пути — относительно полосы
-/// (`preamps/0/Gain`, `effects/1/parameters/3/NormalizedValue`), поэтому пресет ложится на любую полосу.
-/// Фейдер, pan, посылы, mute/solo, стерео и 48V в пресет не входят: это микс, а не звук полосы.
+/// Strip preset: preamp, Unison and inserts with parameters. Paths are relative to the strip
+/// (`preamps/0/Gain`, `effects/1/parameters/3/NormalizedValue`), so a preset fits any strip.
+/// Fader, pan, sends, mute/solo, stereo and 48V aren't part of a preset: that's the mix, not the strip's sound.
 public struct StripPreset: Codable, Equatable, Sendable, Identifiable {
     public var name: String
     public var created: Date
-    /// Полоса, с которой снят пресет («ANALOG 1»), — для подсказки.
+    /// The strip the preset was taken from ("ANALOG 1") — for a hint.
     public var source: String?
     public var values: [String: JSONValue]
 
@@ -19,10 +19,10 @@ public struct StripPreset: Codable, Equatable, Sendable, Identifiable {
         self.values = values
     }
 
-    /// Свойства полосы, которые не входят в пресет.
+    /// Strip properties that aren't part of a preset.
     static let excluded: Set<String> = ["FaderLevel", "Pan", "Pan2", "Mute", "Solo", "Stereo", "preamps/0/48V"]
 
-    /// Пресет из значений снимка полосы `base` (`/devices/0/inputs/0`).
+    /// A preset from the values of the `base` strip snapshot (`/devices/0/inputs/0`).
     public static func capture(name: String, base: String, from snapshot: [String: JSONValue], source: String? = nil) -> StripPreset {
         let prefix = base + "/"
         var values: [String: JSONValue] = [:]
@@ -34,12 +34,12 @@ public struct StripPreset: Codable, Equatable, Sendable, Identifiable {
         return StripPreset(name: name, source: source, values: values)
     }
 
-    /// Абсолютные пути для полосы `base`.
+    /// Absolute paths for the `base` strip.
     public func target(base: String) -> [String: JSONValue] {
         Dictionary(uniqueKeysWithValues: values.map { (base + "/" + $0.key, $0.value) })
     }
 
-    /// Имена плагинов пресета — для списка.
+    /// Names of the preset's plugins — for the list.
     public var plugins: [String] {
         values.filter { $0.key.hasSuffix("/EffectName") }
             .sorted { $0.key < $1.key }
@@ -47,7 +47,7 @@ public struct StripPreset: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// Пресет UAD-плагина: нормированные значения параметров по номеру и имени.
+/// UAD plugin preset: normalized parameter values by number and name.
 public struct PluginPreset: Codable, Equatable, Sendable, Identifiable {
     public struct Parameter: Codable, Equatable, Sendable {
         public var index: Int
@@ -56,7 +56,7 @@ public struct PluginPreset: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var name: String
-    /// Имя плагина в Engine (`UAD 1176LN`).
+    /// Plugin name in the Engine (`UAD 1176LN`).
     public var plugin: String
     public var created: Date
     public var parameters: [Parameter]
@@ -70,7 +70,7 @@ public struct PluginPreset: Codable, Equatable, Sendable, Identifiable {
         self.parameters = parameters
     }
 
-    /// Пресет из параметров слота `effect`.
+    /// A preset from the parameters of the `effect` slot.
     @MainActor
     public static func capture(name: String, effect: String, mixer: MixerState) -> PluginPreset? {
         guard let plugin = mixer.string(effect + "/EffectName"), !plugin.isEmpty else { return nil }
@@ -78,8 +78,8 @@ public struct PluginPreset: Codable, Equatable, Sendable, Identifiable {
         return PluginPreset(name: name, plugin: plugin, parameters: parameters)
     }
 
-    /// Целевые значения для слота `effect`. Параметр ищется по номеру, если имя совпадает, иначе по имени:
-    /// так пресет переживает обновление плагина, где параметры сдвинулись.
+    /// Target values for the `effect` slot. A parameter is looked up by number if the name matches, otherwise by name:
+    /// that way a preset survives a plugin update in which parameters shifted.
     public func target(effect: String, names: [Int: String]) -> [String: JSONValue] {
         var byName: [String: Int] = [:]
         for (index, name) in names where byName[name] == nil { byName[name] = index }
@@ -94,7 +94,7 @@ public struct PluginPreset: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// Файлы пресетов: `<root>/Presets/Strips/*.json` и `<root>/Presets/Plugins/<плагин>/*.json`.
+/// Preset files: `<root>/Presets/Strips/*.json` and `<root>/Presets/Plugins/<plugin>/*.json`.
 public struct PresetStore: Sendable {
     public let root: URL
 
@@ -113,14 +113,14 @@ public struct PresetStore: Sendable {
         engineName.hasPrefix("UAD ") ? String(engineName.dropFirst(4)) : engineName
     }
 
-    /// Имя файла без символов, которые мешают файловой системе.
+    /// File name without characters that bother the file system.
     static func fileName(_ name: String) -> String {
         let cleaned = name.map { "/:\\".contains($0) ? "-" : $0 }
         let result = String(cleaned).trimmingCharacters(in: .whitespacesAndNewlines)
-        return result.isEmpty ? "Без имени" : result
+        return result.isEmpty ? "Untitled" : result
     }
 
-    // MARK: - Полосы
+    // MARK: - Strips
 
     public func stripPresets() -> [StripPreset] {
         load(StripPreset.self, in: stripsDirectory).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -134,13 +134,13 @@ public struct PresetStore: Sendable {
         try FileManager.default.removeItem(at: stripsDirectory.appendingPathComponent(Self.fileName(name) + ".json"))
     }
 
-    // MARK: - Плагины
+    // MARK: - Plugins
 
     public func pluginPresets(for plugin: String) -> [PluginPreset] {
         load(PluginPreset.self, in: pluginDirectory(plugin)).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    /// Все пресеты плагинов, по имени плагина.
+    /// All plugin presets, by plugin name.
     public func allPluginPresets() -> [PluginPreset] {
         let base = root.appendingPathComponent("Presets/Plugins", isDirectory: true)
         let folders = (try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? []
@@ -156,7 +156,7 @@ public struct PresetStore: Sendable {
         try FileManager.default.removeItem(at: pluginDirectory(plugin).appendingPathComponent(Self.fileName(name) + ".json"))
     }
 
-    // MARK: - Файлы
+    // MARK: - Files
 
     private func load<T: Decodable>(_ type: T.Type, in directory: URL) -> [T] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []

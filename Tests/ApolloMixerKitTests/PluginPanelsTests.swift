@@ -5,7 +5,7 @@ private func params(_ names: [String]) -> [(index: Int, name: String)] {
     names.enumerated().map { ($0.offset, $0.element) }
 }
 
-/// Имена сняты с Apollo Twin X Gen 2 (UAD 11).
+/// Names captured from an Apollo Twin X Gen 2 (UAD 11).
 private let ua1176SE = params(["Input", "Output", "Attack", "Release", "Ratio", "Meter", "Power"])
 private let pultecLegacy = params(["LF Boost", "LF Atten", "Low Freq", "HF Q", "HF Boost", "High Freq", "HF Atten", "HF Atten Freq", "Power", "Enable"])
 private let century = params(["Input Select", "Low Cut", "Phase", "Pad", "Gain", "Level", "High Shelf", "Mid Freq", "Mid Gain", "Low Shelf", "EQ In", "Compression", "GR In", "Output", "Power"])
@@ -17,12 +17,12 @@ private let century = params(["Input Select", "Low Cut", "Phase", "Pad", "Gain",
     #expect(binding.index("ratio") == 4)
     #expect(binding.index("meter") == 5)
     #expect(binding.index("mix") == nil)
-    // Power — в шапке окна, а не на панели и не в «ещё».
+    // Power is in the window header, not on the panel and not in "more".
     #expect(binding.extras.isEmpty)
 }
 
 @Test func panel1176CollectionOrderAndExtras() throws {
-    // Другой порядок и лишние параметры, как у Collection-версий: сопоставление по именам.
+    // Different order and extra parameters, as in Collection versions: matching by name.
     let rev = params(["Power", "Ratio", "Attack", "Release", "Input", "Output", "Meter Mode", "Mix", "Sidechain HPF"])
     let binding = try #require(PluginPanels.binding(effectName: "UAD UA 1176 Rev A", isUnison: false, parameters: rev))
     #expect(binding.index("ratio") == 1)
@@ -38,7 +38,7 @@ private let century = params(["Input Select", "Low Cut", "Phase", "Pad", "Gain",
     #expect(binding.index("lfFreq") == 2)
     #expect(binding.index("hfQ") == 3)
     #expect(binding.index("hfAtten") == 6)
-    // «HF Atten Freq» не должен уйти в «HF Atten», и наоборот.
+    // "HF Atten Freq" must not end up in "HF Atten", and vice versa.
     #expect(binding.index("hfAttenFreq") == 7)
     #expect(binding.index("enable") == 9)
     #expect(binding.extras.isEmpty)
@@ -64,16 +64,16 @@ private let century = params(["Input Select", "Low Cut", "Phase", "Pad", "Gain",
     #expect(binding.index("gain") == 4)
     #expect(binding.index("level") == 5)
     #expect(binding.index("output") == 13)
-    // EQ и компрессор идут сеткой под панелью.
+    // EQ and compressor go in a grid below the panel.
     #expect(binding.extras == [6, 7, 8, 9, 10, 11, 12])
-    // Тот же плагин не в слоте Unison — панели нет.
+    // The same plugin not in the Unison slot — no panel.
     #expect(PluginPanels.binding(effectName: "UAD Century Tube Channel Strip", isUnison: false, parameters: century) == nil)
 }
 
 @Test func panelFallsBackToGrid() {
-    // Не хватает обязательных параметров — сетка.
+    // Required parameters are missing — a grid.
     #expect(PluginPanels.binding(effectName: "UAD UA 1176SE Legacy", isUnison: false, parameters: params(["Input", "Output", "Power"])) == nil)
-    // Чужой плагин и LA-6176 (не 1176) — сетка.
+    // A foreign plugin and the LA-6176 (not a 1176) — a grid.
     #expect(PluginPanels.binding(effectName: "UAD RealVerb-Pro", isUnison: false, parameters: ua1176SE) == nil)
     #expect(PluginPanels.binding(effectName: "UAD LA-6176 Channel Strip", isUnison: false, parameters: ua1176SE) == nil)
     #expect(PluginPanels.binding(effectName: "", isUnison: false, parameters: ua1176SE) == nil)

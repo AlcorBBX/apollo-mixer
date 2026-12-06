@@ -6,9 +6,9 @@ import Testing
 
 @Test func httpParserWaitsForFullBodyAndKeepsRest() {
     var buffer = Data("POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nabc".utf8)
-    guard case .incomplete = HTTPServer.parse(&buffer) else { Issue.record("ожидался incomplete"); return }
+    guard case .incomplete = HTTPServer.parse(&buffer) else { Issue.record("expected incomplete"); return }
     buffer.append(Data("deGET".utf8))
-    guard case .request(let request) = HTTPServer.parse(&buffer) else { Issue.record("ожидался запрос"); return }
+    guard case .request(let request) = HTTPServer.parse(&buffer) else { Issue.record("expected a request"); return }
     #expect(request.method == "POST")
     #expect(request.path == "/mcp")
     #expect(request.header("Content-Length") == "5")
@@ -22,14 +22,14 @@ import Testing
 private func makeServer() -> MCPServer {
     let server = MCPServer(version: "9.9")
     server.register(MCPTool(
-        name: "echo", title: "Echo", description: "Возвращает аргументы",
+        name: "echo", title: "Echo", description: "Returns the arguments",
         inputSchema: .object(["type": .string("object")]), readOnly: true
     ) { args, client in
         .object(["client": .string(client), "args": .object(args)])
     })
     server.register(MCPTool(
-        name: "fail", title: "Fail", description: "Ошибка", inputSchema: .object([:]), readOnly: false
-    ) { _, _ in throw ToolError("нельзя") })
+        name: "fail", title: "Fail", description: "Error", inputSchema: .object([:]), readOnly: false
+    ) { _, _ in throw ToolError("not allowed") })
     return server
 }
 
@@ -43,14 +43,14 @@ private func json(_ text: String) throws -> JSONValue {
     let (reply, session) = await server.handleMessage(try json(#"""
     {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"claude-code","version":"2"},"capabilities":{}}}
     """#), sessionID: nil)
-    guard case .object(let fields)? = reply, case .object(let result)? = fields["result"] else { Issue.record("нет result"); return }
+    guard case .object(let fields)? = reply, case .object(let result)? = fields["result"] else { Issue.record("no result"); return }
     #expect(result["protocolVersion"] == .string("2025-03-26"))
     #expect(session != nil)
 
-    // Клиент, назвавшийся при initialize, виден в вызовах инструментов по Mcp-Session-Id.
+    // A client that identified itself at initialize is visible in tool calls via Mcp-Session-Id.
     let (call, _) = await server.handleMessage(try json(#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"a":1}}}"#), sessionID: session)
     guard case .object(let callFields)? = call, case .object(let callResult)? = callFields["result"],
-          case .object(let structured)? = callResult["structuredContent"] else { Issue.record("нет structuredContent"); return }
+          case .object(let structured)? = callResult["structuredContent"] else { Issue.record("no structuredContent"); return }
     #expect(structured["client"] == .string("Claude Code"))
     #expect(callResult["isError"] == .bool(false))
 }
@@ -59,7 +59,7 @@ private func json(_ text: String) throws -> JSONValue {
 @Test func mcpUnknownVersionFallsBackToLatest() async throws {
     let server = makeServer()
     let (reply, _) = await server.handleMessage(try json(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#), sessionID: nil)
-    guard case .object(let fields)? = reply, case .object(let result)? = fields["result"] else { Issue.record("нет result"); return }
+    guard case .object(let fields)? = reply, case .object(let result)? = fields["result"] else { Issue.record("no result"); return }
     #expect(result["protocolVersion"] == .string(MCPServer.supportedVersions[0]))
 }
 
@@ -68,19 +68,19 @@ private func json(_ text: String) throws -> JSONValue {
     let server = makeServer()
     let (list, _) = await server.handleMessage(try json(#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#), sessionID: nil)
     guard case .object(let fields)? = list, case .object(let result)? = fields["result"], case .array(let tools)? = result["tools"] else {
-        Issue.record("нет tools"); return
+        Issue.record("no tools"); return
     }
     #expect(tools.count == 2)
 
     let (failed, _) = await server.handleMessage(try json(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fail"}}"#), sessionID: nil)
-    guard case .object(let failFields)? = failed, case .object(let failResult)? = failFields["result"] else { Issue.record("нет result"); return }
+    guard case .object(let failFields)? = failed, case .object(let failResult)? = failFields["result"] else { Issue.record("no result"); return }
     #expect(failResult["isError"] == .bool(true))
 
     let (notification, _) = await server.handleMessage(try json(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), sessionID: nil)
     #expect(notification == nil)
 
     let (unknown, _) = await server.handleMessage(try json(#"{"jsonrpc":"2.0","id":5,"method":"nope"}"#), sessionID: nil)
-    guard case .object(let unknownFields)? = unknown, case .object(let error)? = unknownFields["error"] else { Issue.record("нет error"); return }
+    guard case .object(let unknownFields)? = unknown, case .object(let error)? = unknownFields["error"] else { Issue.record("no error"); return }
     #expect(error["code"] == .number(-32601))
 }
 
@@ -107,17 +107,17 @@ private func json(_ text: String) throws -> JSONValue {
     let (data, response) = try await URLSession.shared.data(for: request)
     #expect((response as? HTTPURLResponse)?.statusCode == 200)
     let reply = try json(String(decoding: data, as: UTF8.self))
-    guard case .object(let fields) = reply else { Issue.record("не объект"); return }
+    guard case .object(let fields) = reply else { Issue.record("not an object"); return }
     #expect(fields["id"] == .number(7))
 }
 
-// MARK: - ИИ-доступ
+// MARK: - AI access
 
 @MainActor
 @Test func agentPauseRefusesWritesAndClearsControl() {
     let agent = AgentControl()
     #expect(agent.writeRefusal() == nil)
-    agent.record(AgentAction(client: "Claude", tool: "set_channel", summary: "ANALOG 1: фейдер −6 dB"), paths: ["/devices/0/inputs/0/FaderLevel"])
+    agent.record(AgentAction(client: "Claude", tool: "set_channel", summary: "ANALOG 1: fader −6 dB"), paths: ["/devices/0/inputs/0/FaderLevel"])
     #expect(agent.isInControl)
     #expect(agent.wasTouched(prefix: "/devices/0/inputs/0/"))
     #expect(!agent.wasTouched(prefix: "/devices/0/inputs/1/"))
@@ -133,14 +133,14 @@ private func json(_ text: String) throws -> JSONValue {
     let agent = AgentControl()
     let task = Task { await agent.requestApproval(AgentApprovalRequest(client: "Claude", title: "48V?", detail: "")) }
     while agent.pendingApproval == nil { await Task.yield() }
-    // Второй запрос, пока висит первый, сразу отклоняется.
-    #expect(await agent.requestApproval(AgentApprovalRequest(client: "Claude", title: "ещё", detail: "")) == false)
+    // A second request while the first is pending is declined immediately.
+    #expect(await agent.requestApproval(AgentApprovalRequest(client: "Claude", title: "another", detail: "")) == false)
     agent.resolveApproval(true)
     #expect(await task.value == true)
     #expect(agent.pendingApproval == nil)
 }
 
-// MARK: - Плагины
+// MARK: - Plugins
 
 @Test func uadEntriesFromEngineNode() throws {
     let node = try json(#"""
@@ -175,12 +175,12 @@ private func json(_ text: String) throws -> JSONValue {
     ]
     catalog.setEntriesForTesting(entries)
     #expect(catalog.uadPlugin(named: "UAD Pultec EQP-1A")?.id == "uad:b")
-    // Частичное совпадение: из двух Pultec доступен один — его и берём.
+    // Partial match: of the two Pultecs one is available — take it.
     #expect(catalog.uadPlugin(named: "pultec")?.id == "uad:a")
     #expect(catalog.search("pultec", usableOnly: true).count == 1)
 }
 
-// MARK: - Обновления
+// MARK: - Updates
 
 @Test func changedFilesNewerThanBuild() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("apollo-update-\(UUID().uuidString)")

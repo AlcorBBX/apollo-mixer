@@ -1,7 +1,7 @@
 import Foundation
 
-/// Текстовая иерархия объекта Engine.
-/// Ожидаемая форма узла: `properties` и `children`. Прочие ключи тоже печатаются.
+/// Text hierarchy of an Engine object.
+/// Expected node shape: `properties` and `children`. Other keys are printed too.
 public enum ObjectTree {
     public static func render(_ value: JSONValue, rootPath: String) -> String {
         var lines: [String] = []
@@ -9,7 +9,7 @@ public enum ObjectTree {
         return lines.joined(separator: "\n")
     }
 
-    /// Плоский список свойств. Длинное значение укорачивается только в этой строке.
+    /// A flat list of properties. A long value is shortened only in this line.
     public static func propertyLines(_ value: JSONValue, rootPath: String) -> [String] {
         var lines: [String] = []
         collect(value, path: rootPath, into: &lines)

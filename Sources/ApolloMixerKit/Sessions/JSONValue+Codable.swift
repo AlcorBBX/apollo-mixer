@@ -1,6 +1,6 @@
 import Foundation
 
-/// JSON-значения Engine в файлах сессий и пресетов.
+/// Engine JSON values in session and preset files.
 extension JSONValue: Codable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()

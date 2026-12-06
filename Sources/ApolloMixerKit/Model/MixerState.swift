@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// Метры отдельно от остального состояния: они приходят ~30 раз в секунду на каждый лист,
-/// и смешивать их с ручками значит перерисовывать весь микшер на каждый кадр.
+/// Meters are kept apart from the rest of the state: they arrive ~30 times a second for every leaf,
+/// and mixing them with the knobs would redraw the whole mixer on every frame.
 @MainActor
 @Observable
 public final class MeterState {
@@ -14,11 +14,11 @@ public final class MeterState {
 
     public init() {}
 
-    /// `path` — путь свойства метра, например `/devices/0/inputs/0/meters/0/MeterLevel`.
+    /// `path` is the meter property path, e.g. `/devices/0/inputs/0/meters/0/MeterLevel`.
     public func level(_ path: String) -> Double { levels[path] ?? -144 }
     public func clip(_ path: String) -> Bool { clips[path] ?? false }
 
-    /// Номера метров узла: `meterIndices(of: "/devices/0/inputs/0")` → [0] или [0, 1].
+    /// Meter numbers of a node: `meterIndices(of: "/devices/0/inputs/0")` → [0] or [0, 1].
     public func meterIndices(of base: String) -> [Int] {
         let prefix = base + "/meters/"
         var result = Set<Int>()
@@ -37,7 +37,7 @@ public final class MeterState {
         }
     }
 
-    /// Публикует накопленное. Вызывается таймером ~30 Гц.
+    /// Publishes what has accumulated. Called by a ~30 Hz timer.
     func flush() {
         if !pendingLevels.isEmpty {
             levels.merge(pendingLevels) { _, new in new }
@@ -50,9 +50,9 @@ public final class MeterState {
     }
 }
 
-/// Зеркало нужной части дерева Engine. Заполняется `get` с `recursive=1`,
-/// дальше живёт на подписках. Запись идёт через `EngineSession` с локальным
-/// оптимистичным обновлением, эхо Engine затем подтверждает значение.
+/// A mirror of the needed part of the Engine tree. Filled by `get` with `recursive=1`,
+/// then kept up to date by subscriptions. Writes go through `EngineSession` with a local
+/// optimistic update; the Engine's echo then confirms the value.
 @MainActor
 @Observable
 public final class MixerState {
@@ -67,11 +67,11 @@ public final class MixerState {
     public private(set) var properties: [String: PropertyInfo] = [:]
     public private(set) var lastError: String?
     public let meters = MeterState()
-    /// ИИ-управление: доступ, журнал, подсветка того, что менял ИИ.
+    /// AI control: access, log, highlighting of what the AI changed.
     public let agent = AgentControl()
-    /// Цвета полос: в Engine для них поля нет, хранятся локально.
+    /// Strip colors: the Engine has no field for them, so they are stored locally.
     public let looks: StripLooks
-    /// История отмены (⌘Z/⇧⌘Z) для записей человека и ИИ. Эхо Engine и чужие изменения сюда не попадают.
+    /// Undo history (⌘Z/⇧⌘Z) for the person's and the AI's writes. Engine echoes and other people's changes don't end up here.
     public var history = MixerHistory()
 
     @ObservationIgnored public let session: EngineSession
@@ -84,7 +84,7 @@ public final class MixerState {
         self.looks = looks
     }
 
-    // MARK: - Чтение
+    // MARK: - Reading
 
     public func value(_ path: String) -> JSONValue? { properties[path]?.value }
     public func info(_ path: String) -> PropertyInfo? { properties[path] }
@@ -93,7 +93,7 @@ public final class MixerState {
     public func string(_ path: String) -> String? { properties[path]?.value.stringValue }
     public func has(_ path: String) -> Bool { properties[path] != nil }
 
-    /// Индексы детей узла по уже известным путям свойств: `children(of: "/devices/0/inputs")` → [0, 1, …].
+    /// Child indices of a node from the property paths already known: `children(of: "/devices/0/inputs")` → [0, 1, …].
     public func childIndices(of path: String) -> [Int] {
         let prefix = path + "/"
         var result = Set<Int>()
@@ -106,11 +106,11 @@ public final class MixerState {
         return result.sorted()
     }
 
-    /// Те же полосы, что показывает Console: активные входы без talkback,
-    /// стереопара — одной полосой по левому каналу.
+    /// The same strips that Console shows: active inputs without talkback,
+    /// a stereo pair is a single strip by its left channel.
     public var visibleInputs: [Int] {
-        // Стереопара — две соседние полосы с Stereo, левая показывается, правая нет.
-        // Пары идут по порядку: S/PDIF R не должен «съесть» следующий VIRTUAL 1/2.
+        // A stereo pair is two adjacent strips with Stereo, the left one is shown, the right one isn't.
+        // Pairs go in order: S/PDIF R must not "eat" the following VIRTUAL 1/2.
         var result: [Int] = []
         var rightHalf: Int?
         for index in childIndices(of: "/devices/0/inputs") {
@@ -125,13 +125,13 @@ public final class MixerState {
         return result
     }
 
-    /// Свойство, где Engine хранит имя полосы: у стереопары — `StereoName`, иначе `Name`.
+    /// The property where the Engine stores the strip name: `StereoName` for a stereo pair, otherwise `Name`.
     public func inputNamePath(_ index: Int) -> String {
         let base = "/devices/0/inputs/\(index)"
         return bool(base + "/Stereo") ? base + "/StereoName" : base + "/Name"
     }
 
-    /// Переименование полосы. Пустое имя — вернуть заводское (`default` из Engine).
+    /// Renaming a strip. An empty name restores the factory one (`default` from the Engine).
     public func renameInput(_ index: Int, to name: String) {
         let path = inputNamePath(index)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -139,17 +139,17 @@ public final class MixerState {
         set(path, value)
     }
 
-    /// Скрыта ли полоса (`ChannelHidden` в Engine, его же читает Console).
+    /// Whether the strip is hidden (`ChannelHidden` in the Engine; Console reads it too).
     public func isHidden(_ index: Int) -> Bool { bool("/devices/0/inputs/\(index)/ChannelHidden") }
 
-    /// Имя полосы так, как его видит пользователь: для стереопары — `StereoName`.
+    /// The strip name as the user sees it: `StereoName` for a stereo pair.
     public func inputName(_ index: Int) -> String {
         let base = "/devices/0/inputs/\(index)"
         if bool(base + "/Stereo"), let stereo = string(base + "/StereoName"), !stereo.isEmpty { return stereo }
         return string(base + "/Name") ?? "IN \(index + 1)"
     }
 
-    // MARK: - Подключение
+    // MARK: - Connection
 
     public func start() async {
         guard connection != .connecting, connection != .connected else { return }
@@ -176,21 +176,21 @@ public final class MixerState {
         connection = .idle
     }
 
-    /// Узлы, которые зеркалируются рекурсивно. Метры приходят внутри них.
+    /// Nodes that are mirrored recursively. Meters arrive inside them.
     static let recursiveNodes = [
         "/devices/0/inputs",
         "/devices/0/outputs",
         "/devices/0/auxs",
     ]
 
-    /// Глобальные настройки на корне. Корень целиком не подписывается: там счётчик `MeterPulse`.
+    /// Global settings at the root. The root as a whole isn't subscribed: it holds the `MeterPulse` counter.
     public static let rootSettings = [
         "SampleRate", "ClockSource", "ClockLocked", "MaxDelayComp", "ClipHold", "PeakHold",
         "PostFaderMetering", "TotalDSPLoad", "TotalPGMLoad", "Version", "AudioStreaming",
         "TalkbackOn",
     ]
 
-    /// Настройки прибора на `/devices/0`: сам узел рекурсивно не подписан.
+    /// Device settings at `/devices/0`: the node itself isn't subscribed recursively.
     public static let deviceSettings = ["DeviceName", "TOSLink"]
 
     private func loadAndSubscribe() async throws {
@@ -212,7 +212,7 @@ public final class MixerState {
             try await session.subscribe(node, recursive: true)
             subscribed.append((node, true))
         }
-        // Свойства самого прибора (AltMonSelection, HP1SendPostFader…): подписка на узел без детей.
+        // Properties of the device itself (AltMonSelection, HP1SendPostFader…): subscribe to the node without children.
         try await session.subscribe("/devices/0")
         subscribed.append(("/devices/0", false))
         for name in Self.rootSettings {
@@ -253,14 +253,14 @@ public final class MixerState {
                   let path = PropertyTree.propertyPath(fromMessagePath: message.path) else { return }
             apply(path, data)
         case .disconnected(let reason):
-            connection = .failed("соединение закрыто: \(reason)")
+            connection = .failed(String(localized: "connection closed: \(reason)"))
             meterTimer?.cancel()
         case .connected, .malformed:
             break
         }
     }
 
-    /// Для тестов: значения без Engine.
+    /// For tests: values without an Engine.
     func applyForTesting(_ values: [String: JSONValue]) {
         for (path, value) in values { apply(path, value) }
     }
@@ -279,7 +279,7 @@ public final class MixerState {
         }
     }
 
-    /// Локальное оптимистичное обновление без записи в Engine (запись делает вызывающий).
+    /// Local optimistic update without writing to the Engine (the caller does the write).
     func applyLocal(_ path: String, _ value: JSONValue) { apply(path, value) }
 
     static func isMeter(_ path: String) -> Bool {
@@ -296,12 +296,12 @@ public final class MixerState {
         }
     }
 
-    // MARK: - Запись
+    // MARK: - Writing
 
     typealias Write = @Sendable (EngineSession) async throws -> Void
 
-    /// Одна очередь на все записи из UI: отдельные `Task` на каждую запись не гарантируют порядок,
-    /// а для параметров плагина порядок «касание → значения → отпускание» обязателен.
+    /// A single queue for all writes from the UI: separate `Task`s per write don't guarantee order,
+    /// and for plugin parameters the order "touch → values → release" is mandatory.
     @ObservationIgnored private var writeQueue: AsyncStream<(label: String, op: Write)>.Continuation?
 
     private func enqueue(_ label: String, _ op: @escaping Write) {
@@ -322,14 +322,14 @@ public final class MixerState {
         writeQueue?.yield((label, op))
     }
 
-    /// Запись свойства с оптимистичным локальным обновлением.
+    /// Property write with an optimistic local update.
     public func set(_ path: String, _ value: JSONValue, continuous: Bool = false) {
         remember(path, value, source: .user)
         apply(path, value)
         enqueue(path) { try await $0.set(path, value, continuous: continuous) }
     }
 
-    // MARK: - Параметры плагина из UI (жест: касание, значения, отпускание)
+    // MARK: - Plugin parameters from the UI (gesture: touch, values, release)
 
     public func beginParameterTouch(_ parameterPath: String) {
         enqueue(parameterPath) { try await $0.touch(parameterPath, true) }
@@ -345,47 +345,47 @@ public final class MixerState {
         enqueue(parameterPath) { try await $0.touch(parameterPath, false) }
     }
 
-    /// Запись, которая ждёт отправки и возвращает ошибку. Для MCP: ИИ должен знать, прошло ли.
-    public func write(_ path: String, _ value: JSONValue, continuous: Bool = false, source: WriteSource = .agent("ИИ")) async throws {
+    /// A write that waits to be sent and returns an error. For MCP: the AI must know whether it went through.
+    public func write(_ path: String, _ value: JSONValue, continuous: Bool = false, source: WriteSource = .agent(String(localized: "AI"))) async throws {
         remember(path, value, source: source)
         apply(path, value)
         try await session.set(path, value, continuous: continuous)
     }
 
-    public func writePluginParameter(_ parameterPath: String, normalized: Double, source: WriteSource = .agent("ИИ")) async throws {
+    public func writePluginParameter(_ parameterPath: String, normalized: Double, source: WriteSource = .agent(String(localized: "AI"))) async throws {
         remember(parameterPath + "/NormalizedValue", .number(normalized), source: source)
         apply(parameterPath + "/NormalizedValue", .number(normalized))
         try await session.setPluginParameter(parameterPath, normalized: normalized)
     }
 
-    /// Перечитывает узел целиком: после загрузки плагина у слота появляются параметры.
-    /// Старые свойства под узлом убираются, чтобы не висели параметры прошлого плагина.
+    /// Re-reads a whole node: after a plugin is loaded, the slot gets parameters.
+    /// Old properties under the node are removed so the previous plugin's parameters don't linger.
     public func refresh(_ node: String) async throws {
         let message = try await session.get(node, query: ["recursive": "1"])
         guard let data = message.data else { return }
         let prefix = node + "/"
         for key in properties.keys where key.hasPrefix(prefix) { properties[key] = nil }
         merge(PropertyTree.flatten(data, at: node))
-        // Рекурсивная подписка на входы не захватывает узлы, появившиеся позже
-        // (параметры только что поставленного плагина), — подписываемся на узел отдельно.
+        // A recursive subscription to inputs doesn't catch nodes that appear later
+        // (parameters of a freshly inserted plugin), so we subscribe to the node separately.
         if !subscribed.contains(where: { $0.path == node && $0.recursive }) {
             try await session.subscribe(node, recursive: true)
             subscribed.append((node, true))
         }
     }
 
-    /// Разовая запись параметра (клик по варианту, ввод значения): касание вокруг одной записи.
+    /// A one-off parameter write (a click on an option, value entry): a touch around a single write.
     public func setPluginParameter(_ parameterPath: String, normalized: Double) {
         remember(parameterPath + "/NormalizedValue", .number(normalized), source: .user)
         apply(parameterPath + "/NormalizedValue", .number(normalized))
         enqueue(parameterPath) { try await $0.setPluginParameter(parameterPath, normalized: normalized) }
     }
 
-    // MARK: - История
+    // MARK: - History
 
-    /// Кладёт запись в историю. Пишутся только свойства устройства: общие настройки (частота, клок)
-    /// отменять ⌘Z опасно. При смене плагина в «до» попадают параметры и питание старого плагина,
-    /// чтобы отмена вернула его целиком.
+    /// Puts a write into the history. Only device properties are recorded: global settings (sample rate, clock)
+    /// are dangerous to undo with ⌘Z. When a plugin is changed, the old plugin's parameters and power go into "before",
+    /// so that undo restores it completely.
     func remember(_ path: String, _ value: JSONValue, source: WriteSource) {
         guard path.hasPrefix("/devices/"), !history.isSuspended else { return }
         var before: [String: JSONValue] = [:]
@@ -401,7 +401,7 @@ public final class MixerState {
         history.record(label: historyLabel(path), before: before, after: [path: value], source: source)
     }
 
-    /// «ANALOG 1 · FaderLevel» — подпись шага для меню «Отменить».
+    /// "ANALOG 1 · FaderLevel" — the step label for the "Undo" menu.
     public func historyLabel(_ path: String) -> String {
         let parts = path.split(separator: "/").map(String.init)
         var subject = ""
@@ -409,13 +409,13 @@ public final class MixerState {
             switch parts[2] {
             case "inputs": subject = inputName(index)
             case "auxs": subject = string("/devices/0/auxs/\(index)/Name") ?? "AUX \(index + 1)"
-            case "outputs": subject = string("/devices/0/outputs/\(index)/Name") ?? "выход \(index + 1)"
+            case "outputs": subject = string("/devices/0/outputs/\(index)/Name") ?? String(localized: "output \(index + 1)")
             default: break
             }
         }
         var property = parts.last ?? path
         if SnapshotScope.isParameter(path), parts.count >= 2 {
-            property = string(SnapshotScope.parameterPath(path) + "/Name") ?? "параметр"
+            property = string(SnapshotScope.parameterPath(path) + "/Name") ?? String(localized: "parameter")
         }
         return subject.isEmpty ? property : "\(subject) · \(property)"
     }

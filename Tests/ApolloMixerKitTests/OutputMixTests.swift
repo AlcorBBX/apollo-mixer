@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Кусок дерева Twin X Gen 2: ANALOG 1 (моно), VIRTUAL 1/2 (стерео), AUX 1, cue-выходы HP и LINE 3/4, ALT на outputs/6.
+/// A piece of the Twin X Gen 2 tree: ANALOG 1 (mono), VIRTUAL 1/2 (stereo), AUX 1, cue outputs HP and LINE 3/4, ALT on outputs/6.
 @MainActor
 private func twinX(lineIsAlt: Bool = false) -> MixerState {
     let mixer = MixerState()
@@ -62,7 +62,7 @@ private func twinX(lineIsAlt: Bool = false) -> MixerState {
     #expect(mixer.source(of: mixer.outputMixes[0]) == .cue)
     #expect(mixer.source(of: mixer.outputMixes[1]) == .mix)
 
-    // LINE 3/4, назначенный ALT, пропадает из миксов (Engine гасит его Active).
+    // LINE 3/4 assigned as ALT disappears from the mixes (the Engine clears its Active).
     #expect(twinX(lineIsAlt: true).outputMixes.map(\.name) == ["HP"])
 }
 
@@ -107,13 +107,13 @@ private func twinX(lineIsAlt: Bool = false) -> MixerState {
     let names = Set(toolbox.tools().map(\.name))
     #expect(names.isSuperset(of: ["get_output_mix", "set_output_mix", "set_alt_monitor"]))
 
-    guard case .object(let snapshot) = toolbox.mixSnapshot(try toolbox.outputMix("HP")) else { Issue.record("нет объекта"); return }
+    guard case .object(let snapshot) = toolbox.mixSnapshot(try toolbox.outputMix("HP")) else { Issue.record("no object"); return }
     #expect(snapshot["source"] == .string("CUE"))
     #expect(snapshot["audible"] == .bool(true))
-    guard case .array(let channels)? = snapshot["channels"] else { Issue.record("нет channels"); return }
+    guard case .array(let channels)? = snapshot["channels"] else { Issue.record("no channels"); return }
     #expect(channels.count == 3)
 
-    // Выключенный микс (LINE 3/4 стал ALT) — понятная ошибка, а не тишина.
+    // A switched-off mix (LINE 3/4 became ALT) gives a clear error, not silence.
     let altToolbox = MixerToolbox(mixer: twinX(lineIsAlt: true), catalog: PluginCatalog())
     #expect(throws: ToolError.self) { try altToolbox.outputMix("LINE 3/4") }
     #expect(throws: ToolError.self) { try toolbox.outputMix("CUE 9") }

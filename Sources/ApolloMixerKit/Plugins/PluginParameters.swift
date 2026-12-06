@@ -1,18 +1,18 @@
 import Foundation
 
-/// Параметр плагина в слоте, как его отдаёт Engine: `effects/S/parameters/N/{Name,StringValue,NormalizedValue,StepValue}`.
+/// A plugin parameter in a slot as the Engine reports it: `effects/S/parameters/N/{Name,StringValue,NormalizedValue,StepValue}`.
 public struct PluginParameter: Identifiable, Sendable, Equatable {
     public let index: Int
     public let path: String
     public let name: String
     public let text: String
     public let normalized: Double
-    /// Варианты ступенчатого параметра (`StepValue.values`). Пусто — параметр плавный.
+    /// Options of a stepped parameter (`StepValue.values`). Empty — the parameter is continuous.
     public let choices: [String]
 
     public var id: Int { index }
 
-    /// Текущий вариант ступенчатого параметра по нормированному значению.
+    /// Current option of a stepped parameter from the normalized value.
     public var choiceIndex: Int? {
         guard !choices.isEmpty else { return nil }
         return Self.choiceIndex(normalized: normalized, count: choices.count)
@@ -28,10 +28,10 @@ public struct PluginParameter: Identifiable, Sendable, Equatable {
     }
 }
 
-/// Группа параметров для окна плагина.
+/// A group of parameters for the plugin window.
 public struct ParameterGroup: Identifiable, Sendable, Equatable {
     public let title: String
-    /// Индекс параметра и подпись внутри группы («Gain» вместо «EQ 1 Gain»).
+    /// Parameter index and a label inside the group ("Gain" instead of "EQ 1 Gain").
     public let items: [(index: Int, label: String)]
 
     public var id: String { title }
@@ -42,7 +42,7 @@ public struct ParameterGroup: Identifiable, Sendable, Equatable {
 }
 
 extension MixerState {
-    /// Параметры плагина в слоте `effectPath` (`/devices/0/inputs/0/effects/1` или слот Unison).
+    /// Plugin parameters in the slot `effectPath` (`/devices/0/inputs/0/effects/1` or the Unison slot).
     public func pluginParameters(_ effectPath: String) -> [PluginParameter] {
         childIndices(of: effectPath + "/parameters").map { index in
             let path = effectPath + "/parameters/\(index)"
@@ -59,8 +59,8 @@ extension MixerState {
 }
 
 public enum ParameterGrouping {
-    /// Группирует по общему началу имени: «EQ 1 Gain», «EQ 1 Freq» → группа «EQ 1» с «Gain», «Freq».
-    /// Всё, что не набрало пары, идёт в первую группу без названия. Порядок — как у плагина.
+    /// Groups by a shared name prefix: "EQ 1 Gain", "EQ 1 Freq" → the group "EQ 1" with "Gain", "Freq".
+    /// Whatever doesn't find a pair goes into the first group without a name. The order is the plugin's own.
     public static func group(_ parameters: [(index: Int, name: String)]) -> [ParameterGroup] {
         func split(_ name: String) -> (prefix: String, label: String)? {
             let words = name.split(separator: " ")
@@ -86,7 +86,7 @@ public enum ParameterGrouping {
             if buckets[key] == nil { order.append(key) }
             buckets[key, default: []].append((item.index, label))
         }
-        // Безымянная группа — первой: там обычно главные ручки (Input, Output, Mix).
+        // The unnamed group goes first: it usually holds the main knobs (Input, Output, Mix).
         if let unnamed = order.firstIndex(of: ""), unnamed != 0 {
             order.remove(at: unnamed)
             order.insert("", at: 0)

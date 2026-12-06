@@ -2,11 +2,11 @@ import Foundation
 
 public struct ReadResult: Sendable, Equatable {
     public var message: EngineMessage
-    /// Ответ лежал внутри `{"path":"multi"}`, а не отдельным объектом.
+    /// The reply was inside `{"path":"multi"}` rather than a standalone object.
     public var viaMulti: Bool
 }
 
-/// Read-only клиент: `get`, `subscribe`, `unsubscribe`.
+/// Read-only client: `get`, `subscribe`, `unsubscribe`.
 public actor MixerClient {
     public let responseTimeout: Duration
 
@@ -62,12 +62,12 @@ public actor MixerClient {
         try await send(.unsubscribe, path: path, query: query)
     }
 
-    /// Ждёт ответ по пути. Ничего не отправляет.
+    /// Waits for a reply by path. Sends nothing.
     public func awaitMatching(path: String) async throws -> ReadResult {
         try await readMatching(path: path)
     }
 
-    /// Следующее событие потока: JSON, `multi` или битый кадр.
+    /// The next stream event: JSON, `multi` or a broken frame.
     public func nextIncoming() async throws -> Incoming {
         try await next()
     }

@@ -54,7 +54,7 @@ import Testing
     }
 
     guard case .object(let state) = toolbox.stateSnapshot(), case .array(let inputs)? = state["inputs"],
-          case .object(let strip)? = inputs.first else { Issue.record("нет полос"); return }
+          case .object(let strip)? = inputs.first else { Issue.record("no strips"); return }
     #expect(strip["hidden"] == .bool(true))
     #expect(strip["color"] == .string("blue"))
 }

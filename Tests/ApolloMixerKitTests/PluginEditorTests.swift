@@ -7,7 +7,7 @@ import Testing
         (0, "EQ 1 Gain"), (1, "EQ 1 Freq"), (2, "Input"), (3, "EQ 2 Gain"), (4, "EQ 2 Freq"), (5, "Comp Ratio"), (6, "Output"),
     ])
     #expect(groups.map(\.title) == ["", "EQ 1", "EQ 2"])
-    // «Comp Ratio» без пары не образует группу и остаётся с полным именем.
+    // "Comp Ratio" without a pair doesn't form a group and keeps its full name.
     #expect(groups[0].items.map(\.label) == ["Input", "Comp Ratio", "Output"])
     #expect(groups[1].items.map(\.label) == ["Gain", "Freq"])
     #expect(groups[2].items.map(\.index) == [3, 4])

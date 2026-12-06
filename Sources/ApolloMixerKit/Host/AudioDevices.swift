@@ -1,7 +1,7 @@
 import CoreAudio
 import Foundation
 
-/// Аудиоустройство CoreAudio с тем, что нужно хосту: каналы, частота, буфер, задержки.
+/// A CoreAudio device with what the host needs: channels, sample rate, buffer, latencies.
 public struct AudioDeviceInfo: Sendable, Equatable, Identifiable {
     public let id: AudioObjectID
     public let uid: String
@@ -10,11 +10,11 @@ public struct AudioDeviceInfo: Sendable, Equatable, Identifiable {
     public let outputChannels: [String]
     public let sampleRate: Double
     public let bufferFrames: Int
-    /// Задержка драйвера и safety offset, в сэмплах.
+    /// Driver latency and safety offset, in samples.
     public let inputLatency: Int
     public let outputLatency: Int
 
-    /// Драйвер Universal Audio (Thunderbolt или USB).
+    /// Universal Audio driver (Thunderbolt or USB).
     public var isApollo: Bool { uid.hasPrefix("com_uaudio_driver") || name.hasPrefix("Universal Audio") }
 }
 
@@ -50,7 +50,7 @@ public enum AudioDevices {
         )
     }
 
-    /// Размер буфера ввода-вывода. У HAL это настройка процесса: другие программы её не видят.
+    /// I/O buffer size. In the HAL this is a per-process setting: other programs don't see it.
     @discardableResult
     public static func setBufferFrames(_ id: AudioObjectID, _ frames: Int) -> Bool {
         var value = UInt32(frames)
@@ -64,7 +64,7 @@ public enum AudioDevices {
         return Int(range.mMinimum)...Int(range.mMaximum)
     }
 
-    // MARK: - Внутреннее
+    // MARK: - Internals
 
     static func channelNames(_ id: AudioObjectID, scope: AudioObjectPropertyScope) -> [String] {
         var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration, mScope: scope, mElement: kAudioObjectPropertyElementMain)

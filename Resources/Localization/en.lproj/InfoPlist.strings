@@ -1,0 +1,1 @@
+"NSMicrophoneUsageDescription" = "Apollo Mixer captures the sound of the Apollo inputs to process it with third-party plugins and return it on the VIRTUAL channels.";

@@ -7,7 +7,7 @@ struct ApolloMixerApp: App {
     @State private var app = AppModel()
 
     init() {
-        // Запуск через `swift run` без .app-бандла: без этого окно не получит фокус и Dock-иконку.
+        // Launched via `swift run` without an .app bundle: otherwise the window gets neither focus nor a Dock icon.
         NSApplication.shared.setActivationPolicy(.regular)
         DispatchQueue.main.async {
             NSApplication.shared.activate(ignoringOtherApps: true)
@@ -25,32 +25,32 @@ struct ApolloMixerApp: App {
         .windowStyle(.titleBar)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Проверить обновления…") {
+                Button("Check for Updates…") {
                     Task { await app.updates.check() }
                 }
             }
             StripCommands(app: app)
             CommandGroup(replacing: .newItem) {
-                Button("Открыть сессию…") { app.openSession() }
+                Button("Open Session…") { app.openSession() }
                     .keyboardShortcut("o")
             }
             CommandGroup(replacing: .saveItem) {
-                Button("Сохранить сессию") { app.saveSession() }
+                Button("Save Session") { app.saveSession() }
                     .keyboardShortcut("s")
-                Button("Сохранить сессию как…") { app.saveSessionAs() }
+                Button("Save Session As…") { app.saveSessionAs() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .undoRedo) {
-                Button(app.mixer.undoLabel.map { "Отменить «\($0)»" } ?? "Отменить") { app.undo() }
+                Button(app.mixer.undoLabel.map { String(localized: "Undo “\($0)”") } ?? String(localized: "Undo")) { app.undo() }
                     .keyboardShortcut("z")
-                Button(app.mixer.redoLabel.map { "Повторить «\($0)»" } ?? "Повторить") { app.redo() }
+                Button(app.mixer.redoLabel.map { String(localized: "Redo “\($0)”") } ?? String(localized: "Redo")) { app.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
             }
-            CommandMenu("Сцены") {
+            CommandMenu("Scenes") {
                 Button("A/B") { Task { await app.sessions.toggleAB() } }
                     .keyboardShortcut("b")
-                Button("Запомнить сцену…") {
-                    if let name = AppModel.promptName("Новая сцена", initial: "Сцена \(app.sessions.scenes.count + 1)") {
+                Button("Save Scene…") {
+                    if let name = AppModel.promptName(String(localized: "New scene"), initial: String(localized: "Scene \(app.sessions.scenes.count + 1)")) {
                         app.sessions.saveScene(name)
                     }
                 }
@@ -61,15 +61,15 @@ struct ApolloMixerApp: App {
                         .keyboardShortcut(KeyEquivalent(Character("\(offset + 1)")))
                 }
             }
-            CommandMenu("ИИ") {
-                Button("Забрать управление") { app.mixer.agent.takeBack() }
+            CommandMenu("AI") {
+                Button("Take back control") { app.mixer.agent.takeBack() }
                     .keyboardShortcut(.escape, modifiers: [.command])
-                Button("Вернуть ИИ") { app.mixer.agent.giveBack() }
+                Button("Give back to AI") { app.mixer.agent.giveBack() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
             }
         }
 
-        WindowGroup("Плагин", id: "plugin", for: String.self) { $effectPath in
+        WindowGroup("Plugin", id: "plugin", for: String.self) { $effectPath in
             if let effectPath {
                 PluginEditor(effectPath: effectPath)
                     .environment(app)
@@ -78,7 +78,7 @@ struct ApolloMixerApp: App {
         }
         .defaultSize(width: 680, height: 540)
 
-        Window("Плагины", id: "plugins") {
+        Window("Plugins", id: "plugins") {
             PluginBrowser()
                 .environment(app)
                 .environment(app.mixer)
@@ -93,27 +93,27 @@ struct ApolloMixerApp: App {
     }
 }
 
-/// Меню «Полоса» и «Монитор»: горячие клавиши для выбранной полосы и мониторов.
-/// Комбинации с ⌥⌘, чтобы не перехватывать ввод в текстовых полях.
+/// "Strip" and "Monitor" menus: hotkeys for the selected strip and the monitors.
+/// Combinations use ⌥⌘ so they don't intercept input in text fields.
 struct StripCommands: Commands {
     let app: AppModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
         CommandGroup(after: .sidebar) {
-            Toggle("Показывать скрытые полосы", isOn: Binding(
+            Toggle("Show hidden strips", isOn: Binding(
                 get: { app.showHiddenStrips },
                 set: { app.showHiddenStrips = $0 }
             ))
             .keyboardShortcut("h", modifiers: [.command, .shift])
-            Button("Плагины на компьютере") { openWindow(id: "plugins") }
+            Button("Plugins on this computer") { openWindow(id: "plugins") }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             Divider()
         }
-        CommandMenu("Полоса") {
-            Button("Предыдущая полоса") { app.selectStrip(offset: -1) }
+        CommandMenu("Strip") {
+            Button("Previous strip") { app.selectStrip(offset: -1) }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-            Button("Следующая полоса") { app.selectStrip(offset: 1) }
+            Button("Next strip") { app.selectStrip(offset: 1) }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
             Divider()
             Button("Mute") { app.toggleOnSelected("Mute") }
@@ -123,15 +123,15 @@ struct StripCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(!(app.selectedStrip.map { app.mixer.has($0 + "/Solo") } ?? false))
             Divider()
-            Button("Переименовать…") { app.renamingStrip = app.selectedStrip }
+            Button("Rename…") { app.renamingStrip = app.selectedStrip }
                 .keyboardShortcut("r", modifiers: [.command, .option])
                 .disabled(app.selectedStrip == nil)
-            Button(selectedHidden ? "Показать полосу" : "Скрыть полосу") { app.hideSelected() }
+            Button(selectedHidden ? String(localized: "Show strip") : String(localized: "Hide strip")) { app.hideSelected() }
                 .keyboardShortcut("j", modifiers: [.command, .option])
                 .disabled(!(app.selectedStrip.map { app.mixer.has($0 + "/ChannelHidden") } ?? false))
         }
-        CommandMenu("Монитор") {
-            Button("Mute мониторов") { app.toggleMonitor("Mute") }
+        CommandMenu("Monitor") {
+            Button("Mute monitors") { app.toggleMonitor("Mute") }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
             Button("Dim") { app.toggleMonitor("DimOn") }
                 .keyboardShortcut("d", modifiers: [.command])

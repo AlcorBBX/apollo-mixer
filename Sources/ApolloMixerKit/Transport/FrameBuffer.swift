@@ -1,12 +1,12 @@
 import Foundation
 
-/// Собирает TCP-фрагменты в сообщения, разделённые байтом 0x00.
+/// Assembles TCP fragments into messages separated by the 0x00 byte.
 public struct FrameBuffer: Sendable {
     private var storage = Data()
 
     public init() {}
 
-    /// Возвращает все завершённые кадры. Хвост без NUL остаётся в буфере.
+    /// Returns all completed frames. A tail without NUL stays in the buffer.
     public mutating func append(_ chunk: Data) -> [Data] {
         guard !chunk.isEmpty else { return [] }
         storage.append(chunk)

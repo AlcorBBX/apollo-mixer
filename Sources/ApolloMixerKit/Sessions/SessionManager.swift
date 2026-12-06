@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Сцена — снимок микшера без CPU-цепочек, хранится в приложении и вызывается одним кликом.
+/// A scene is a mixer snapshot without CPU chains, stored in the app and recalled with one click.
 public struct MixerScene: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var name: String
@@ -14,7 +14,7 @@ public struct MixerScene: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-/// Сессии (файлы), сцены и A/B, пресеты полос и плагинов. Общий для UI и MCP.
+/// Sessions (files), scenes and A/B, strip and plugin presets. Shared by the UI and MCP.
 @MainActor
 @Observable
 public final class SessionManager {
@@ -25,18 +25,18 @@ public final class SessionManager {
     public let presets: PresetStore
     public let root: URL
 
-    /// Файл открытой сессии.
+    /// File of the open session.
     public private(set) var currentURL: URL?
     public private(set) var busy = false
-    /// Итог последнего применения — для строки статуса.
+    /// Result of the last apply — for the status row.
     public private(set) var lastMessage: String?
     public private(set) var scenes: [MixerScene] = []
     public private(set) var activeScene: UUID?
-    /// A/B: снимки двух вариантов микса и какой сейчас в микшере.
+    /// A/B: snapshots of the two mix variants and which one is in the mixer now.
     public private(set) var slotA: [String: JSONValue]?
     public private(set) var slotB: [String: JSONValue]?
     public private(set) var activeSlot: Slot = .a
-    /// Счётчик изменений пресетов — чтобы списки в UI перечитывались.
+    /// Counter of preset changes — so the lists in the UI re-read.
     public private(set) var presetsRevision = 0
 
     public init(mixer: MixerState, host: AudioHost?, root: URL = SessionManager.defaultRoot) {
@@ -55,7 +55,7 @@ public final class SessionManager {
     public var sessionsDirectory: URL { root.appendingPathComponent("Sessions", isDirectory: true) }
     var scenesURL: URL { root.appendingPathComponent("scenes.json") }
 
-    // MARK: - Сессии
+    // MARK: - Sessions
 
     public func makeSnapshot(name: String, includeHost: Bool = true) -> MixerSnapshot {
         MixerSnapshot(
@@ -67,31 +67,31 @@ public final class SessionManager {
     }
 
     public func save(to url: URL) throws {
-        guard mixer.connection == .connected else { throw SnapshotError("Нет связи с Engine: сохранять нечего.") }
+        guard mixer.connection == .connected else { throw SnapshotError(String(localized: "No connection to the Engine: nothing to save.")) }
         let snapshot = makeSnapshot(name: url.deletingPathExtension().lastPathComponent)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try snapshot.encoded().write(to: url, options: .atomic)
         currentURL = url
-        lastMessage = "Сессия «\(snapshot.name)» сохранена: \(snapshot.values.count) значений"
+        lastMessage = String(localized: "Session “\(snapshot.name)” saved: \(snapshot.values.count) values")
     }
 
     public func read(_ url: URL) throws -> MixerSnapshot {
         try MixerSnapshot.decode(Data(contentsOf: url))
     }
 
-    /// Каналы, где загрузка включит 48V. Вызывающий спрашивает человека и передаёт `allowPhantom`.
+    /// Channels where loading will turn on 48V. The caller asks the person and passes `allowPhantom`.
     public func phantomChannels(in values: [String: JSONValue]) -> [String] {
         mixer.diff(to: values).all
             .filter { $0.path.hasSuffix("/48V") && $0.new.boolValue == true }
             .map { mixer.historyLabel($0.path).components(separatedBy: " · ").first ?? $0.path }
     }
 
-    /// Загружает сессию: применяет только разницу, CPU-цепочки — если они есть в файле.
+    /// Loads a session: applies only the difference, plus CPU chains if the file has them.
     @discardableResult
     public func load(_ snapshot: MixerSnapshot, url: URL? = nil, allowPhantom: Bool, source: WriteSource = .user) async -> ApplyReport {
         busy = true
         defer { busy = false }
-        var report = await mixer.applyValues(snapshot.values, recordAs: "Загрузка «\(snapshot.name)»", source: source, allowPhantom: allowPhantom)
+        var report = await mixer.applyValues(snapshot.values, recordAs: String(localized: "Loading “\(snapshot.name)”"), source: source, allowPhantom: allowPhantom)
         if let chains = snapshot.host, let host {
             report.applied += await host.restoreChains(chains)
         }
@@ -101,14 +101,14 @@ public final class SessionManager {
         return report
     }
 
-    /// Сессии в папке приложения (для ИИ и меню «Недавние»).
+    /// Sessions in the app folder (for the AI and the "Recent" menu).
     public func savedSessions() -> [URL] {
         let files = (try? FileManager.default.contentsOfDirectory(at: sessionsDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         return files.filter { $0.pathExtension == MixerSnapshot.fileExtension }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
-    /// Путь сессии по имени: «Вокал» → `<root>/Sessions/Вокал.apollosession`. Абсолютный путь — как есть.
+    /// Session path by name: "Vocal" → `<root>/Sessions/Vocal.apollosession`. An absolute path is taken as is.
     public func sessionURL(_ nameOrPath: String) -> URL {
         if nameOrPath.hasPrefix("/") || nameOrPath.hasPrefix("~") {
             let url = URL(fileURLWithPath: (nameOrPath as NSString).expandingTildeInPath)
@@ -119,7 +119,7 @@ public final class SessionManager {
         return sessionsDirectory.appendingPathComponent(name).appendingPathExtension(MixerSnapshot.fileExtension)
     }
 
-    // MARK: - Сцены
+    // MARK: - Scenes
 
     @discardableResult
     public func saveScene(_ name: String) -> MixerScene {
@@ -133,7 +133,7 @@ public final class SessionManager {
             activeScene = scene.id
         }
         persistScenes()
-        lastMessage = "Сцена «\(name)» сохранена"
+        lastMessage = String(localized: "Scene “\(name)” saved")
         return scenes.first { $0.name == name } ?? scene
     }
 
@@ -142,9 +142,9 @@ public final class SessionManager {
         guard let scene = scenes.first(where: { $0.id == id }) else { return nil }
         busy = true
         defer { busy = false }
-        let report = await mixer.applyValues(scene.values, recordAs: "Сцена «\(scene.name)»", source: source, allowPhantom: allowPhantom)
+        let report = await mixer.applyValues(scene.values, recordAs: String(localized: "Scene “\(scene.name)”"), source: source, allowPhantom: allowPhantom)
         activeScene = id
-        lastMessage = "Сцена «\(scene.name)»: \(report.summary)"
+        lastMessage = String(localized: "Scene “\(scene.name)”: \(report.summary)")
         return report
     }
 
@@ -164,13 +164,13 @@ public final class SessionManager {
         persistScenes()
     }
 
-    /// Обновляет сцену текущим состоянием микшера.
+    /// Updates the scene with the current mixer state.
     public func updateScene(_ id: UUID) {
         guard let index = scenes.firstIndex(where: { $0.id == id }) else { return }
         scenes[index].values = mixer.captureSnapshotValues()
         scenes[index].created = Date()
         persistScenes()
-        lastMessage = "Сцена «\(scenes[index].name)» обновлена"
+        lastMessage = String(localized: "Scene “\(scenes[index].name)” updated")
     }
 
     private func loadScenes() {
@@ -188,14 +188,14 @@ public final class SessionManager {
             encoder.dateEncodingStrategy = .iso8601
             try encoder.encode(scenes).write(to: scenesURL, options: .atomic)
         } catch {
-            lastMessage = "Сцены не сохранились: \(error.localizedDescription)"
+            lastMessage = String(localized: "Scenes could not be saved: \(error.localizedDescription)")
         }
     }
 
     // MARK: - A/B
 
-    /// Переключает A/B: текущий микс запоминается в активный слот, в микшер приходит другой.
-    /// Первое нажатие копирует текущий микс в оба слота — дальше правки живут в B.
+    /// Toggles A/B: the current mix is remembered in the active slot, the other one comes into the mixer.
+    /// The first press copies the current mix into both slots — after that, edits live in B.
     @discardableResult
     public func toggleAB(source: WriteSource = .user) async -> ApplyReport? {
         let current = mixer.captureSnapshotValues()
@@ -210,18 +210,18 @@ public final class SessionManager {
         defer { busy = false }
         let report = await mixer.applyValues(target, recordAs: "A/B → \(next.rawValue)", source: source, allowPhantom: false)
         activeSlot = next
-        lastMessage = "Вариант \(next.rawValue): \(report.summary)"
+        lastMessage = String(localized: "Variant \(next.rawValue): \(report.summary)")
         return report
     }
 
-    /// Копирует текущий микс в другой слот (A → B или B → A).
+    /// Copies the current mix to the other slot (A → B or B → A).
     public func copyToOtherSlot() {
         let current = mixer.captureSnapshotValues()
         if activeSlot == .a { slotB = current } else { slotA = current }
-        lastMessage = "Вариант \(activeSlot.rawValue) скопирован в \(activeSlot == .a ? "B" : "A")"
+        lastMessage = String(localized: "Variant \(activeSlot.rawValue) copied to \(activeSlot == .a ? "B" : "A")")
     }
 
-    // MARK: - Пресеты полос
+    // MARK: - Strip presets
 
     public func stripPresets() -> [StripPreset] { presets.stripPresets() }
 
@@ -230,7 +230,7 @@ public final class SessionManager {
         let preset = StripPreset.capture(name: name, base: base, from: mixer.captureSnapshotValues(), source: mixer.inputName(index))
         try presets.save(preset)
         presetsRevision += 1
-        lastMessage = "Пресет полосы «\(name)» сохранён"
+        lastMessage = String(localized: "Strip preset “\(name)” saved")
         return preset
     }
 
@@ -239,7 +239,7 @@ public final class SessionManager {
         busy = true
         defer { busy = false }
         let report = await mixer.applyValues(preset.target(base: "/devices/0/inputs/\(index)"),
-                                             recordAs: "Пресет «\(preset.name)» → \(mixer.inputName(index))", source: source)
+                                             recordAs: String(localized: "Preset “\(preset.name)” → \(mixer.inputName(index))"), source: source)
         lastMessage = "\(mixer.inputName(index)) ← «\(preset.name)»: \(report.summary)"
         return report
     }
@@ -249,24 +249,24 @@ public final class SessionManager {
         presetsRevision += 1
     }
 
-    // MARK: - Пресеты плагинов
+    // MARK: - Plugin presets
 
     public func pluginPresets(for plugin: String) -> [PluginPreset] { presets.pluginPresets(for: plugin) }
 
     public func savePluginPreset(_ name: String, effect: String) throws -> PluginPreset {
         guard let preset = PluginPreset.capture(name: name, effect: effect, mixer: mixer) else {
-            throw SnapshotError("Слот пуст: сохранять нечего.")
+            throw SnapshotError(String(localized: "The slot is empty: nothing to save."))
         }
         try presets.save(preset)
         presetsRevision += 1
-        lastMessage = "Пресет «\(name)» для \(PresetStore.displayName(preset.plugin)) сохранён"
+        lastMessage = String(localized: "Preset “\(name)” for \(PresetStore.displayName(preset.plugin)) saved")
         return preset
     }
 
     @discardableResult
     public func applyPluginPreset(_ preset: PluginPreset, effect: String, source: WriteSource = .user) async throws -> ApplyReport {
         guard mixer.string(effect + "/EffectName") == preset.plugin else {
-            throw SnapshotError("Пресет для \(PresetStore.displayName(preset.plugin)), а в слоте \(PresetStore.displayName(mixer.string(effect + "/EffectName") ?? "пусто")).")
+            throw SnapshotError(String(localized: "The preset is for \(PresetStore.displayName(preset.plugin)), but the slot has \(PresetStore.displayName(mixer.string(effect + "/EffectName") ?? String(localized: "nothing"))).")) 
         }
         let names = Dictionary(uniqueKeysWithValues: mixer.pluginParameters(effect).map { ($0.index, $0.name) })
         busy = true

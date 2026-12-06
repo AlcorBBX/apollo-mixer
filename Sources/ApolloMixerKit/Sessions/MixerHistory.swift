@@ -1,14 +1,14 @@
 import Foundation
 
-/// Шаг истории: какие свойства были какими до изменения и какими стали.
+/// A history step: which properties had which values before the change and which after.
 public struct HistoryEntry: Identifiable, Sendable, Equatable {
     public let id = UUID()
     public var label: String
     public var date: Date
-    /// Значения до изменения. Для смены плагина сюда же кладутся параметры старого плагина.
+    /// Values before the change. For a plugin swap, the old plugin's parameters are put here too.
     public var before: [String: JSONValue]
     public var after: [String: JSONValue]
-    /// Кто менял: человек или ИИ (имя клиента).
+    /// Who made the change: the person or the AI (client name).
     public var source: WriteSource
 
     public static func == (lhs: HistoryEntry, rhs: HistoryEntry) -> Bool {
@@ -16,11 +16,11 @@ public struct HistoryEntry: Identifiable, Sendable, Equatable {
     }
 }
 
-/// История отмены для всех записей в микшер — своих и ИИ.
+/// Undo history for all writes into the mixer — the person's and the AI's.
 ///
-/// Записи одного жеста (фейдер тянут — десятки `set`) склеиваются: если тот же набор путей меняется
-/// снова в пределах `coalesceWindow`, последний шаг обновляет «после», не создавая новый.
-/// Группа (`begin`/`end`) — один шаг на много записей: загрузка сессии, вызов инструмента ИИ.
+/// Writes of a single gesture (dragging a fader produces dozens of `set`s) are coalesced: if the same set of paths changes
+/// again within `coalesceWindow`, the last step updates "after" instead of creating a new one.
+/// A group (`begin`/`end`) is a single step for many writes: loading a session, an AI tool call.
 public struct MixerHistory: Sendable {
     public private(set) var undoStack: [HistoryEntry] = []
     public private(set) var redoStack: [HistoryEntry] = []
@@ -29,7 +29,7 @@ public struct MixerHistory: Sendable {
 
     private var group: HistoryEntry?
     private var groupDepth = 0
-    /// Пока применяется отмена/повтор, записи в историю не идут.
+    /// While undo/redo is being applied, nothing goes into the history.
     public var isSuspended = false
 
     public init() {}
@@ -52,7 +52,7 @@ public struct MixerHistory: Sendable {
         if !finished.after.isEmpty { push(finished) }
     }
 
-    /// Запоминает изменение. `before` — значения до записи (по всем путям, которые затронет запись).
+    /// Remembers a change. `before` holds the values before the write (for all paths the write will touch).
     public mutating func record(label: String, before: [String: JSONValue], after: [String: JSONValue],
                                 source: WriteSource = .user, date: Date = Date()) {
         guard !isSuspended, !after.isEmpty else { return }
@@ -62,7 +62,7 @@ public struct MixerHistory: Sendable {
             group = current
             return
         }
-        // Склеиваются только числа (фейдеры, ручки): два быстрых клика по MUTE — это два шага.
+        // Only numbers are coalesced (faders, knobs): two quick clicks on MUTE are two steps.
         let continuous = after.values.allSatisfy { if case .number = $0 { return true } else { return false } }
         if continuous, var last = undoStack.last, last.source == source, Set(last.after.keys) == Set(after.keys),
            date.timeIntervalSince(last.date) < coalesceWindow {
@@ -76,7 +76,7 @@ public struct MixerHistory: Sendable {
     }
 
     private mutating func push(_ entry: HistoryEntry) {
-        // Шаг, который ничего не меняет (вернули фейдер на место), не нужен.
+        // A step that changes nothing (the fader was put back) isn't needed.
         if entry.before.allSatisfy({ SnapshotDiff.same($0.value, entry.after[$0.key]) }) && entry.after.keys.allSatisfy({ entry.before[$0] != nil }) {
             return
         }
@@ -85,14 +85,14 @@ public struct MixerHistory: Sendable {
         redoStack.removeAll()
     }
 
-    /// Снимает шаг для отмены: применить его `before`.
+    /// Takes a step for undo: apply its `before`.
     public mutating func popUndo() -> HistoryEntry? {
         guard let entry = undoStack.popLast() else { return nil }
         redoStack.append(entry)
         return entry
     }
 
-    /// Снимает шаг для повтора: применить его `after`.
+    /// Takes a step for redo: apply its `after`.
     public mutating func popRedo() -> HistoryEntry? {
         guard let entry = redoStack.popLast() else { return nil }
         undoStack.append(entry)

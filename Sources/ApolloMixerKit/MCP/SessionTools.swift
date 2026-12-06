@@ -1,7 +1,7 @@
 import Foundation
 
-/// Инструменты MCP для сессий, сцен, A/B, пресетов и отмены. Записи идут через `AgentControl`
-/// так же, как у остальных инструментов: проверка доступа, подтверждение опасного, журнал.
+/// MCP tools for sessions, scenes, A/B, presets and undo. Writes go through `AgentControl`
+/// the same way as with the other tools: access check, confirmation of dangerous actions, the log.
 @MainActor
 public final class SessionToolbox {
     public let sessions: SessionManager
@@ -22,8 +22,8 @@ public final class SessionToolbox {
         [
             MCPTool(
                 name: "list_sessions",
-                title: "Сессии и сцены",
-                description: "Сохранённые сессии (файлы), сцены, состояние A/B и открытая сессия.",
+                title: "Sessions and scenes",
+                description: "Saved sessions (files), scenes, the A/B state and the open session.",
                 inputSchema: Schema.object([:]), readOnly: true
             ) { [unowned self] _, client in
                 self.agent.noteRead(client: client)
@@ -31,22 +31,22 @@ public final class SessionToolbox {
             },
             MCPTool(
                 name: "save_session",
-                title: "Сохранить сессию",
-                description: "Сохраняет весь микшер (полосы, посылы, вставки UAD с параметрами, монитор, AUX, CPU-цепочки) в файл. "
-                    + "name — имя в папке приложения или абсолютный путь.",
-                inputSchema: Schema.object(["name": Schema.string("Имя сессии или путь к .apollosession")], required: ["name"]),
+                title: "Save session",
+                description: "Saves the whole mixer (strips, sends, UAD inserts with parameters, monitor, AUX, CPU chains) to a file. "
+                    + "name — a name in the app folder or an absolute path.",
+                inputSchema: Schema.object(["name": Schema.string("Session name or path to .apollosession")], required: ["name"]),
                 readOnly: false
             ) { [unowned self] args, client in
                 try self.saveSession(args, client: client)
             },
             MCPTool(
                 name: "load_session",
-                title: "Загрузить сессию",
-                description: "Загружает сессию: записывает только то, что отличается от текущего микшера, и восстанавливает CPU-цепочки. "
-                    + "Включение 48V и резкий подъём мониторов подтверждает человек. dry_run: true — только показать разницу.",
+                title: "Load session",
+                description: "Loads a session: writes only what differs from the current mixer and restores the CPU chains. "
+                    + "Enabling 48V and an abrupt monitor raise are confirmed by a human. dry_run: true — only show the difference.",
                 inputSchema: Schema.object([
-                    "name": Schema.string("Имя из list_sessions или путь"),
-                    "dry_run": Schema.bool("Только посчитать разницу, ничего не менять"),
+                    "name": Schema.string("A name from list_sessions or a path"),
+                    "dry_run": Schema.bool("Only compute the difference, change nothing"),
                 ], required: ["name"]),
                 readOnly: false
             ) { [unowned self] args, client in
@@ -54,18 +54,18 @@ public final class SessionToolbox {
             },
             MCPTool(
                 name: "save_scene",
-                title: "Сохранить сцену",
-                description: "Запоминает текущий микс как сцену (без CPU-цепочек). Сцена с тем же именем перезаписывается.",
-                inputSchema: Schema.object(["name": Schema.string("Имя сцены")], required: ["name"]),
+                title: "Save scene",
+                description: "Remembers the current mix as a scene (without CPU chains). A scene with the same name is overwritten.",
+                inputSchema: Schema.object(["name": Schema.string("Scene name")], required: ["name"]),
                 readOnly: false
             ) { [unowned self] args, client in
                 try self.saveScene(args, client: client)
             },
             MCPTool(
                 name: "recall_scene",
-                title: "Вызвать сцену",
-                description: "Применяет сцену (только разницу). Имя — из list_sessions.",
-                inputSchema: Schema.object(["name": Schema.string("Имя сцены")], required: ["name"]),
+                title: "Recall scene",
+                description: "Applies a scene (only the difference). The name comes from list_sessions.",
+                inputSchema: Schema.object(["name": Schema.string("Scene name")], required: ["name"]),
                 readOnly: false
             ) { [unowned self] args, client in
                 try await self.recallScene(args, client: client)
@@ -73,18 +73,18 @@ public final class SessionToolbox {
             MCPTool(
                 name: "toggle_ab",
                 title: "A/B",
-                description: "Переключает вариант микса A/B: текущий запоминается, в микшер приходит другой. Первый вызов копирует текущий микс в оба варианта.",
+                description: "Toggles the A/B mix variant: the current one is remembered, the other one comes into the mixer. The first call copies the current mix into both variants.",
                 inputSchema: Schema.object([:]), readOnly: false
             ) { [unowned self] _, client in
                 try await self.toggleAB(client: client)
             },
             MCPTool(
                 name: "list_presets",
-                title: "Пресеты",
-                description: "Пресеты полос (kind=strip: преамп, Unison, вставки с параметрами) и UAD-плагинов (kind=plugin, можно отфильтровать plugin).",
+                title: "Presets",
+                description: "Strip presets (kind=strip: preamp, Unison, inserts with parameters) and UAD plugin presets (kind=plugin, can be filtered by plugin).",
                 inputSchema: Schema.object([
-                    "kind": Schema.enumeration(["strip", "plugin"], "Какие пресеты; без него — все"),
-                    "plugin": Schema.string("Имя плагина для kind=plugin"),
+                    "kind": Schema.enumeration(["strip", "plugin"], "Which presets; without it — all"),
+                    "plugin": Schema.string("Plugin name for kind=plugin"),
                 ]),
                 readOnly: true
             ) { [unowned self] args, client in
@@ -93,11 +93,11 @@ public final class SessionToolbox {
             },
             MCPTool(
                 name: "save_preset",
-                title: "Сохранить пресет",
-                description: "kind=strip — пресет полосы channel; kind=plugin — пресет плагина в слоте slot полосы channel.",
+                title: "Save preset",
+                description: "kind=strip — a preset of the strip channel; kind=plugin — a preset of the plugin in slot of the strip channel.",
                 inputSchema: Schema.object([
-                    "kind": Schema.enumeration(["strip", "plugin"], "Тип пресета"),
-                    "name": Schema.string("Имя пресета"),
+                    "kind": Schema.enumeration(["strip", "plugin"], "Preset type"),
+                    "name": Schema.string("Preset name"),
                     "channel": Schema.channel,
                     "slot": Schema.slot,
                 ], required: ["kind", "name", "channel"]),
@@ -107,12 +107,12 @@ public final class SessionToolbox {
             },
             MCPTool(
                 name: "apply_preset",
-                title: "Применить пресет",
-                description: "kind=strip — пресет полосы на channel (ставит плагины во вставки и Unison, крутит параметры); "
-                    + "kind=plugin — пресет на плагин в slot (плагин в слоте должен совпадать).",
+                title: "Apply preset",
+                description: "kind=strip — a strip preset onto channel (puts plugins into the inserts and Unison, sets parameters); "
+                    + "kind=plugin — a preset onto the plugin in slot (the plugin in the slot must match).",
                 inputSchema: Schema.object([
-                    "kind": Schema.enumeration(["strip", "plugin"], "Тип пресета"),
-                    "name": Schema.string("Имя пресета из list_presets"),
+                    "kind": Schema.enumeration(["strip", "plugin"], "Preset type"),
+                    "name": Schema.string("Preset name from list_presets"),
                     "channel": Schema.channel,
                     "slot": Schema.slot,
                 ], required: ["kind", "name", "channel"]),
@@ -122,18 +122,18 @@ public final class SessionToolbox {
             },
             MCPTool(
                 name: "undo",
-                title: "Отменить",
-                description: "Отменяет последний шаг истории (свой или человека). steps — сколько шагов.",
-                inputSchema: Schema.object(["steps": Schema.number("Сколько шагов, по умолчанию 1")]),
+                title: "Undo",
+                description: "Undoes the last history step (the AI's or the person's). steps — how many steps.",
+                inputSchema: Schema.object(["steps": Schema.number("How many steps, 1 by default")]),
                 readOnly: false
             ) { [unowned self] args, client in
                 try await self.history(undo: true, args, client: client)
             },
             MCPTool(
                 name: "redo",
-                title: "Повторить",
-                description: "Повторяет отменённый шаг истории.",
-                inputSchema: Schema.object(["steps": Schema.number("Сколько шагов, по умолчанию 1")]),
+                title: "Redo",
+                description: "Repeats an undone history step.",
+                inputSchema: Schema.object(["steps": Schema.number("How many steps, 1 by default")]),
                 readOnly: false
             ) { [unowned self] args, client in
                 try await self.history(undo: false, args, client: client)
@@ -141,7 +141,7 @@ public final class SessionToolbox {
         ]
     }
 
-    // MARK: - Чтение
+    // MARK: - Reading
 
     func listSessions() -> JSONValue {
         let files: [JSONValue] = sessions.savedSessions().map { url in
@@ -191,10 +191,10 @@ public final class SessionToolbox {
         return .object(result)
     }
 
-    // MARK: - Запись
+    // MARK: - Writing
 
     private func requireWrite(_ tool: String, _ summary: String, client: String) throws {
-        guard mixer.connection == .connected else { throw ToolError("Нет связи с UA Mixer Engine.") }
+        guard mixer.connection == .connected else { throw ToolError("No connection to the UA Mixer Engine.") }
         if let refusal = agent.writeRefusal() {
             agent.record(AgentAction(client: client, tool: tool, summary: summary, outcome: .refused(refusal)))
             throw ToolError(refusal)
@@ -202,39 +202,39 @@ public final class SessionToolbox {
     }
 
     private func saveSession(_ args: [String: JSONValue], client: String) throws -> JSONValue {
-        guard let name = args["name"]?.stringValue, !name.isEmpty else { throw ToolError("Нужно name") }
+        guard let name = args["name"]?.stringValue, !name.isEmpty else { throw ToolError("name is required") }
         let url = sessions.sessionURL(name)
         do {
             try sessions.save(to: url)
         } catch {
-            throw ToolError("Не сохранилось: \(error)")
+            throw ToolError("Could not save: \(error)")
         }
-        agent.record(AgentAction(client: client, tool: "save_session", summary: "Сессия сохранена: \(url.lastPathComponent)"))
+        agent.record(AgentAction(client: client, tool: "save_session", summary: "Session saved: \(url.lastPathComponent)"))
         return .object(["ok": .bool(true), "path": .string(url.path), "message": .string(sessions.lastMessage ?? "")])
     }
 
-    /// Подтверждения перед применением чужих значений: 48V и резкий подъём мониторов.
+    /// Confirmations before applying someone else's values: 48V and an abrupt monitor raise.
     private func approveDangers(_ values: [String: JSONValue], client: String, what: String) async throws -> Bool {
         let diff = mixer.diff(to: values)
         for change in diff.all where change.path.hasSuffix("/CRMonitorLevel") {
             let old = change.old?.doubleValue ?? -96, new = change.new.doubleValue ?? -96
             if new > old + 10, new > -30 {
-                try await approve(client: client, title: "\(what): поднять мониторы до \(MixerToolbox.db(new))?",
-                                  detail: "Сейчас \(MixerToolbox.db(old)). Резкий подъём громкости может быть опасен для ушей и колонок.")
+                try await approve(client: client, title: "\(what): raise the monitors to \(MixerToolbox.db(new))?",
+                                  detail: "It is \(MixerToolbox.db(old)) now. An abrupt volume increase can be dangerous for ears and speakers.")
             }
         }
         let phantom = sessions.phantomChannels(in: values)
         guard !phantom.isEmpty else { return false }
-        try await approve(client: client, title: "\(what): включить 48V на \(phantom.joined(separator: ", "))?",
-                          detail: "Ленточные и некоторые динамические микрофоны можно повредить.")
+        try await approve(client: client, title: "\(what): enable 48V on \(phantom.joined(separator: ", "))?",
+                          detail: "Ribbon and some dynamic microphones can be damaged.")
         return true
     }
 
     private func approve(client: String, title: String, detail: String) async throws {
         let approved = await agent.requestApproval(AgentApprovalRequest(client: client, title: title, detail: detail))
         guard approved else {
-            agent.record(AgentAction(client: client, tool: "approval", summary: title, outcome: .refused("человек отклонил")))
-            throw ToolError("Пользователь отклонил: \(title)")
+            agent.record(AgentAction(client: client, tool: "approval", summary: title, outcome: .refused("the person declined")))
+            throw ToolError("The user declined: \(title)")
         }
     }
 
@@ -253,14 +253,14 @@ public final class SessionToolbox {
     }
 
     private func loadSession(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
-        guard let name = args["name"]?.stringValue, !name.isEmpty else { throw ToolError("Нужно name") }
+        guard let name = args["name"]?.stringValue, !name.isEmpty else { throw ToolError("name is required") }
         let url = sessions.sessionURL(name)
         let snapshot: MixerSnapshot
         do {
             snapshot = try sessions.read(url)
         } catch {
             let known = sessions.savedSessions().map { $0.deletingPathExtension().lastPathComponent }
-            throw ToolError("Не прочитать \(url.path): \(error). Есть: \(known.joined(separator: ", "))")
+            throw ToolError("Could not read \(url.path): \(error). Available: \(known.joined(separator: ", "))")
         }
         if args["dry_run"]?.boolValue == true {
             agent.noteRead(client: client)
@@ -274,28 +274,28 @@ public final class SessionToolbox {
                 "cpu_chains": .number(Double(snapshot.host?.count ?? 0)),
             ])
         }
-        try requireWrite("load_session", "Загрузка «\(snapshot.name)»", client: client)
-        let phantom = try await approveDangers(snapshot.values, client: client, what: "Сессия «\(snapshot.name)»")
+        try requireWrite("load_session", "Loading “\(snapshot.name)”", client: client)
+        let phantom = try await approveDangers(snapshot.values, client: client, what: "Session “\(snapshot.name)”")
         let report = await sessions.load(snapshot, url: url, allowPhantom: phantom, source: .agent(client))
-        return finish(report, tool: "load_session", summary: "Сессия «\(snapshot.name)»", client: client)
+        return finish(report, tool: "load_session", summary: "Session “\(snapshot.name)”", client: client)
     }
 
     private func saveScene(_ args: [String: JSONValue], client: String) throws -> JSONValue {
-        guard let name = args["name"]?.stringValue, !name.isEmpty else { throw ToolError("Нужно name") }
-        guard mixer.connection == .connected else { throw ToolError("Нет связи с UA Mixer Engine.") }
+        guard let name = args["name"]?.stringValue, !name.isEmpty else { throw ToolError("name is required") }
+        guard mixer.connection == .connected else { throw ToolError("No connection to the UA Mixer Engine.") }
         let scene = sessions.saveScene(name)
-        agent.record(AgentAction(client: client, tool: "save_scene", summary: "Сцена «\(name)» сохранена"))
+        agent.record(AgentAction(client: client, tool: "save_scene", summary: "Scene “\(name)” saved"))
         return .object(["ok": .bool(true), "scene": .string(scene.name), "values": .number(Double(scene.values.count))])
     }
 
     private func recallScene(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
         guard let name = args["name"]?.stringValue, let scene = sessions.scene(named: name) else {
-            throw ToolError("Нет сцены «\(args["name"]?.stringValue ?? "")». Есть: \(sessions.scenes.map(\.name).joined(separator: ", "))")
+            throw ToolError("No scene “\(args["name"]?.stringValue ?? "")”. Available: \(sessions.scenes.map(\.name).joined(separator: ", "))")
         }
-        try requireWrite("recall_scene", "Сцена «\(scene.name)»", client: client)
-        let phantom = try await approveDangers(scene.values, client: client, what: "Сцена «\(scene.name)»")
+        try requireWrite("recall_scene", "Scene “\(scene.name)”", client: client)
+        let phantom = try await approveDangers(scene.values, client: client, what: "Scene “\(scene.name)”")
         let report = await sessions.recallScene(scene.id, allowPhantom: phantom, source: .agent(client)) ?? ApplyReport()
-        return finish(report, tool: "recall_scene", summary: "Сцена «\(scene.name)»", client: client)
+        return finish(report, tool: "recall_scene", summary: "Scene “\(scene.name)”", client: client)
     }
 
     private func toggleAB(client: String) async throws -> JSONValue {
@@ -305,35 +305,35 @@ public final class SessionToolbox {
     }
 
     private func savePreset(_ args: [String: JSONValue], client: String) throws -> JSONValue {
-        guard let name = args["name"]?.stringValue, !name.isEmpty else { throw ToolError("Нужно name") }
+        guard let name = args["name"]?.stringValue, !name.isEmpty else { throw ToolError("name is required") }
         let index = try channels.channel(args)
         do {
             if args["kind"]?.stringValue == "plugin" {
                 let (effect, _, _) = try channels.slot(args, channel: index)
                 let preset = try sessions.savePluginPreset(name, effect: effect)
-                agent.record(AgentAction(client: client, tool: "save_preset", summary: "Пресет «\(name)» для \(PresetStore.displayName(preset.plugin))"))
+                agent.record(AgentAction(client: client, tool: "save_preset", summary: "Preset “\(name)” for \(PresetStore.displayName(preset.plugin))"))
                 return .object(["ok": .bool(true), "plugin": .string(PresetStore.displayName(preset.plugin)), "parameters": .number(Double(preset.parameters.count))])
             }
             let preset = try sessions.saveStripPreset(name, channel: index)
-            agent.record(AgentAction(client: client, tool: "save_preset", summary: "Пресет полосы «\(name)» с \(mixer.inputName(index))"))
+            agent.record(AgentAction(client: client, tool: "save_preset", summary: "Strip preset “\(name)” from \(mixer.inputName(index))"))
             return .object(["ok": .bool(true), "plugins": .array(preset.plugins.map(JSONValue.string))])
         } catch let error as ToolError {
             throw error
         } catch {
-            throw ToolError("Не сохранилось: \(error)")
+            throw ToolError("Could not save: \(error)")
         }
     }
 
     private func applyPreset(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
-        guard let name = args["name"]?.stringValue?.lowercased() else { throw ToolError("Нужно name") }
+        guard let name = args["name"]?.stringValue?.lowercased() else { throw ToolError("name is required") }
         let index = try channels.channel(args)
         if args["kind"]?.stringValue == "plugin" {
             let (effect, slotLabel, _) = try channels.slot(args, channel: index)
             let plugin = mixer.string(effect + "/EffectName") ?? ""
-            guard !plugin.isEmpty else { throw ToolError("Слот \(slotLabel) пуст.") }
+            guard !plugin.isEmpty else { throw ToolError("Slot \(slotLabel) is empty.") }
             let all = sessions.pluginPresets(for: plugin)
             guard let preset = all.first(where: { $0.name.lowercased() == name }) else {
-                throw ToolError("Нет пресета «\(name)» для \(PresetStore.displayName(plugin)). Есть: \(all.map(\.name).joined(separator: ", "))")
+                throw ToolError("No preset “\(name)” for \(PresetStore.displayName(plugin)). Available: \(all.map(\.name).joined(separator: ", "))")
             }
             try requireWrite("apply_preset", "«\(preset.name)» → \(PresetStore.displayName(plugin))", client: client)
             do {
@@ -345,7 +345,7 @@ public final class SessionToolbox {
         }
         let all = sessions.stripPresets()
         guard let preset = all.first(where: { $0.name.lowercased() == name }) else {
-            throw ToolError("Нет пресета полосы «\(name)». Есть: \(all.map(\.name).joined(separator: ", "))")
+            throw ToolError("No strip preset “\(name)”. Available: \(all.map(\.name).joined(separator: ", "))")
         }
         try requireWrite("apply_preset", "«\(preset.name)» → \(mixer.inputName(index))", client: client)
         let report = await sessions.applyStripPreset(preset, channel: index, source: .agent(client))
@@ -355,7 +355,7 @@ public final class SessionToolbox {
     private func history(undo: Bool, _ args: [String: JSONValue], client: String) async throws -> JSONValue {
         let steps = max(1, min(20, Int(args["steps"]?.doubleValue ?? 1)))
         let tool = undo ? "undo" : "redo"
-        try requireWrite(tool, undo ? "Отмена" : "Повтор", client: client)
+        try requireWrite(tool, undo ? "Undo" : "Redo", client: client)
         var labels: [String] = []
         var total = ApplyReport()
         for _ in 0..<steps {
@@ -370,8 +370,8 @@ public final class SessionToolbox {
             total.pluginFailures += report.pluginFailures
             total.paths += report.paths
         }
-        guard !labels.isEmpty else { throw ToolError(undo ? "Отменять нечего." : "Повторять нечего.") }
-        var result = finish(total, tool: tool, summary: (undo ? "Отменено: " : "Повторено: ") + labels.joined(separator: ", "), client: client)
+        guard !labels.isEmpty else { throw ToolError(undo ? "Nothing to undo." : "Nothing to redo.") }
+        var result = finish(total, tool: tool, summary: (undo ? "Undone: " : "Redone: ") + labels.joined(separator: ", "), client: client)
         if case .object(var fields) = result {
             fields["steps"] = .array(labels.map(JSONValue.string))
             result = .object(fields)

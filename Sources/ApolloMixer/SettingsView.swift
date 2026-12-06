@@ -1,19 +1,22 @@
 import ApolloMixerKit
 import SwiftUI
+import AppKit
 
-/// Настройки Engine.
-/// Частота и клок только показываются: их смена перезапускает аудио у всех приложений.
+/// Engine settings.
+/// Sample rate and clock are only displayed: changing them restarts audio in every app.
 struct SettingsView: View {
     var body: some View {
         TabView {
+            GeneralSettingsView()
+                .tabItem { Label("General", systemImage: "gearshape") }
             MixerSettingsView()
-                .tabItem { Label("Микшер", systemImage: "slider.vertical.3") }
+                .tabItem { Label("Mixer", systemImage: "slider.vertical.3") }
             HostSettingsView()
-                .tabItem { Label("Плагины CPU", systemImage: "cpu") }
+                .tabItem { Label("CPU Plugins", systemImage: "cpu") }
             AISettingsView()
-                .tabItem { Label("ИИ", systemImage: "sparkles") }
+                .tabItem { Label("AI", systemImage: "sparkles") }
             UpdateSettingsView()
-                .tabItem { Label("Обновления", systemImage: "arrow.down.circle") }
+                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
         }
         .frame(width: 560, height: 560)
     }
@@ -28,8 +31,8 @@ struct MixerSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Прибор") {
-                TextField("Имя устройства", text: $deviceName)
+            Section("Device") {
+                TextField("Device name", text: $deviceName)
                     .onSubmit {
                         let name = deviceName.trimmingCharacters(in: .whitespaces)
                         if name.isEmpty {
@@ -38,13 +41,13 @@ struct MixerSettingsView: View {
                             mixer.set(device + "/DeviceName", .string(name))
                         }
                     }
-                    .help("Return — сохранить в Engine")
+                    .help("Return — save to the Engine")
                 LabeledContent("Sample Rate", value: mixer.double("/SampleRate").map { "\(Int($0)) Hz" } ?? "—")
                 LabeledContent("Clock Source", value: mixer.string("/ClockSource") ?? "—")
                 LabeledContent("Engine", value: mixer.string("/Version") ?? "—")
             }
 
-            Section("Входы и выходы") {
+            Section("Inputs and Outputs") {
                 if mixer.has(device + "/TOSLink") {
                     let choices = (mixer.info(device + "/TOSLink")?.choiceValues ?? []).compactMap(\.stringValue)
                     Picker("Digital Input", selection: Binding(
@@ -53,15 +56,15 @@ struct MixerSettingsView: View {
                     )) {
                         ForEach(choices, id: \.self) { Text($0).tag($0) }
                     }
-                    .help("Оптический вход: S/PDIF (2 канала) или ADAT (до 8). Меняет набор входов и каналов драйвера")
+                    .help("Optical input: S/PDIF (2 channels) or ADAT (up to 8). Changes the set of driver inputs and channels")
                 }
                 if mixer.has(device + "/outputs/4/Pad") {
                     Toggle("MONITOR — +20 dBu", isOn: padBinding(device + "/outputs/4/Pad"))
-                        .help("Опорный уровень мониторного выхода. Выключено — уровень ниже (Pad)")
+                        .help("Reference level of the monitor output. Off — the level is lower (Pad)")
                 }
                 if mixer.has(device + "/outputs/6/Pad") {
                     Toggle("LINE 3/4 — +4 dBu", isOn: padBinding(device + "/outputs/6/Pad"))
-                        .help("Опорный уровень линейных выходов 3/4: +4 dBu или −10 dBV")
+                        .help("Reference level of line outputs 3/4: +4 dBu or −10 dBV")
                 }
                 if mixer.has(device + "/inputs/1/PGADisabledInLineMode") {
                     Toggle("Line Input Gain ANALOG 2 — Bypass", isOn: Binding(
@@ -71,18 +74,18 @@ struct MixerSettingsView: View {
                 }
             }
 
-            Section("Задержка мониторинга") {
+            Section("Monitoring latency") {
                 enumPicker("Input Delay Compensation", path: "/MaxDelayComp")
                 ForEach(latencies, id: \.name) { item in
                     LabeledContent(item.name, value: "\(item.samples) smp · \(String(format: "%.2f", item.ms)) ms")
                 }
                 if latencies.isEmpty {
-                    Text("У всех входов задержка 0.")
+                    Text("All inputs have 0 latency.")
                         .foregroundStyle(.secondary)
                 }
             }
 
-            Section("Метры") {
+            Section("Meters") {
                 Toggle("Post-fader metering", isOn: Binding(
                     get: { mixer.bool("/PostFaderMetering") },
                     set: { mixer.set("/PostFaderMetering", .bool($0)) }
@@ -96,21 +99,21 @@ struct MixerSettingsView: View {
         .formStyle(.grouped)
         .onAppear { deviceName = mixer.string(device + "/DeviceName") ?? "" }
         .onChange(of: mixer.string(device + "/DeviceName")) { _, name in deviceName = name ?? "" }
-        .alert("Переключить Digital Input на \(pendingDigital ?? "")?", isPresented: Binding(
+        .alert("Switch Digital Input to \(pendingDigital ?? "")?", isPresented: Binding(
             get: { pendingDigital != nil },
             set: { if !$0 { pendingDigital = nil } }
         )) {
-            Button("Переключить", role: .destructive) {
+            Button("Switch", role: .destructive) {
                 if let value = pendingDigital { mixer.set(device + "/TOSLink", .string(value)) }
                 pendingDigital = nil
             }
-            Button("Отмена", role: .cancel) { pendingDigital = nil }
+            Button("Cancel", role: .cancel) { pendingDigital = nil }
         } message: {
-            Text("Меняется набор цифровых входов и каналов драйвера: DAW увидит аудиоустройство заново.")
+            Text("The set of digital inputs and driver channels changes: the DAW will see the audio device anew.")
         }
     }
 
-    /// `Pad` на выходе — пониженный опорный уровень, поэтому переключатель «+N dBu» — его отрицание.
+    /// `Pad` on the output is a lowered reference level, so the "+N dBu" switch is its negation.
     private func padBinding(_ path: String) -> Binding<Bool> {
         Binding(get: { !mixer.bool(path) }, set: { mixer.set(path, .bool(!$0)) })
     }
@@ -135,8 +138,8 @@ struct MixerSettingsView: View {
     }
 }
 
-/// I/O Matrix: каналы, которые Apollo отдаёт драйверу (Core Audio). Только просмотр:
-/// смена карты перестраивает аудиоустройство для DAW. Читается по запросу, без подписки.
+/// I/O Matrix: the channels Apollo hands to the driver (Core Audio). View only:
+/// changing the map rebuilds the audio device for the DAW. Read on demand, without a subscription.
 struct IOMatrixSection: View {
     @Environment(MixerState.self) private var mixer
     @State private var inputs: [Route] = []
@@ -153,18 +156,18 @@ struct IOMatrixSection: View {
 
     var body: some View {
         Section {
-            if let preset { LabeledContent("Пресет", value: preset) }
+            if let preset { LabeledContent("Preset", value: preset) }
             if let failed {
                 Text(failed).foregroundStyle(.secondary)
             }
             if !inputs.isEmpty {
-                DisclosureGroup("Входы драйвера · \(inputs.count)") { routeList(inputs) }
-                DisclosureGroup("Выходы драйвера · \(outputs.count)") { routeList(outputs) }
+                DisclosureGroup("Driver inputs · \(inputs.count)") { routeList(inputs) }
+                DisclosureGroup("Driver outputs · \(outputs.count)") { routeList(outputs) }
             }
         } header: {
             Text("I/O Matrix")
         } footer: {
-            Text("Каналы, которые видят DAW и Core Audio. Изменение карты пока делается в UAD Console.")
+            Text("Channels seen by the DAW and Core Audio. Changing the map is still done in UAD Console.")
                 .foregroundStyle(.secondary)
         }
         .task(id: mixer.string("/devices/0/TOSLink")) { await load() }
@@ -189,7 +192,7 @@ struct IOMatrixSection: View {
             if case .object(let fields)? = root.data { preset = fields["value"]?.stringValue }
             failed = nil
         } catch {
-            failed = "Не удалось прочитать карту: \(error)"
+            failed = String(localized: "Could not read the map: \(String(describing: error))")
         }
     }
 
@@ -210,5 +213,70 @@ struct IOMatrixSection: View {
                 active: flat[base + "/Active"]?.value.boolValue ?? true
             )
         }
+    }
+}
+
+
+/// Interface language: follows the system or is forced to English/Russian.
+/// The choice is stored as the app's own `AppleLanguages` override, so it takes effect on the next launch.
+struct GeneralSettingsView: View {
+    private enum Language: String, CaseIterable, Identifiable {
+        case system, en, ru
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .system: String(localized: "System")
+            case .en: "English"
+            case .ru: "Русский"
+            }
+        }
+    }
+
+    @State private var selection: Language = Self.current
+    @State private var applied: Language = Self.current
+
+    private static var current: Language {
+        let forced = (UserDefaults.standard.array(forKey: "AppleLanguages") as? [String])?.first
+        guard let code = forced, UserDefaults.standard.bool(forKey: "ApolloLanguageForced") else { return .system }
+        return Language(rawValue: String(code.prefix(2))) ?? .system
+    }
+
+    var body: some View {
+        Form {
+            Section("Language") {
+                Picker("Interface language", selection: $selection) {
+                    ForEach(Language.allCases) { Text($0.title).tag($0) }
+                }
+                .onChange(of: selection) { _, new in store(new) }
+                if selection != applied {
+                    HStack {
+                        Text("Restart the app to apply the language.").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Restart") { relaunch() }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func store(_ language: Language) {
+        let defaults = UserDefaults.standard
+        if language == .system {
+            defaults.removeObject(forKey: "AppleLanguages")
+            defaults.set(false, forKey: "ApolloLanguageForced")
+        } else {
+            defaults.set([language.rawValue], forKey: "AppleLanguages")
+            defaults.set(true, forKey: "ApolloLanguageForced")
+        }
+    }
+
+    private func relaunch() {
+        let path = Bundle.main.bundlePath
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 1; /usr/bin/open -n \"$0\"", path]
+        try? task.run()
+        NSApplication.shared.terminate(nil)
     }
 }

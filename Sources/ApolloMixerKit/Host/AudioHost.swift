@@ -3,14 +3,14 @@ import AudioToolbox
 import Foundation
 import Observation
 
-/// Сторонний плагин в цепочке.
+/// Third-party plugin in a chain.
 public struct HostPluginSlot: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var name: String
     public var vendor: String
     public var codes: [UInt32]
     public var bypass = false
-    /// `AUAudioUnit.fullState` в виде plist: пресет и все настройки плагина.
+    /// `AUAudioUnit.fullState` as a plist: the preset and all of the plugin's settings.
     public var state: Data?
 
     public var componentDescription: AudioComponentDescription {
@@ -18,13 +18,13 @@ public struct HostPluginSlot: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-/// Цепочка обработки на процессоре: каналы входа Apollo → плагины → каналы выхода Apollo.
+/// Processing chain on the CPU: Apollo input channels → plugins → Apollo output channels.
 public struct HostChainConfig: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var name: String
-    /// Каналы входа устройства, с нуля (0 = MIC/LINE/HIZ 1). Один — моно, два — стерео.
+    /// Device input channels, zero-based (0 = MIC/LINE/HIZ 1). One is mono, two is stereo.
     public var inputs: [Int]
-    /// Каналы выхода устройства, с нуля (4, 5 = VIRTUAL 1, 2).
+    /// Device output channels, zero-based (4, 5 = VIRTUAL 1, 2).
     public var outputs: [Int]
     public var plugins: [HostPluginSlot] = []
     public var enabled = true
@@ -37,15 +37,15 @@ public struct HostSettings: Codable, Equatable, Sendable {
     public var chains: [HostChainConfig] = []
 }
 
-/// Хост сторонних AU-плагинов. Apollo не умеет грузить их в свой DSP, поэтому звук входа
-/// забирается из драйвера, обрабатывается на процессоре и возвращается на VIRTUAL-каналы,
-/// которые в микшере видны обычными полосами.
+/// Host for third-party AU plugins. Apollo can't load them into its DSP, so the input sound
+/// is taken from the driver, processed on the CPU and returned on the VIRTUAL channels,
+/// which show up in the mixer as ordinary strips.
 @MainActor
 @Observable
 public final class AudioHost {
     public enum State: Equatable, Sendable {
         case stopped
-        /// Хост включён, но ни один плагин не работает: вход Apollo закрыт, к микрофону не обращаемся.
+        /// The host is on, but no plugin is running: the Apollo input is closed and the microphone isn't touched.
         case idle
         case running
         case failed(String)
@@ -55,11 +55,11 @@ public final class AudioHost {
     public private(set) var settings = HostSettings()
     public private(set) var device: AudioDeviceInfo?
     public private(set) var pluginErrors: [UUID: String] = [:]
-    /// Плагины, которые сейчас создаются.
+    /// Plugins that are being created right now.
     public private(set) var loading: Set<UUID> = []
     public private(set) var load: Double = 0
     public private(set) var overloads = 0
-    /// Пики цепочек [вход, выход], линейные 0…1.
+    /// Chain peaks [input, output], linear 0…1.
     public private(set) var peaks: [UUID: [Float]] = [:]
 
     @ObservationIgnored private var io: HALIO?
@@ -68,9 +68,9 @@ public final class AudioHost {
     @ObservationIgnored private var graphChains: [UUID: RenderGraph.Chain] = [:]
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var autosaveTask: Task<Void, Never>?
-    /// Отложенное закрытие входа, когда работающих плагинов не осталось.
+    /// Deferred closing of the input when no running plugins are left.
     @ObservationIgnored private var closeTask: Task<Void, Never>?
-    /// Вход сейчас открывается (ждём ответ про доступ или AUHAL).
+    /// The input is being opened right now (waiting for the access reply or AUHAL).
     @ObservationIgnored private var opening = false
     @ObservationIgnored private let storeURL: URL
 
@@ -87,27 +87,27 @@ public final class AudioHost {
     }
 
     public var chains: [HostChainConfig] { settings.chains }
-    /// Вход Apollo открыт и звук идёт через цепочки.
+    /// The Apollo input is open and sound goes through the chains.
     public var isRunning: Bool { state == .running }
-    /// Хост включён (переключатель). Вход при этом может быть закрыт, если обрабатывать нечего.
+    /// The host is on (the switch). The input may still be closed if there is nothing to process.
     public var isEnabled: Bool { settings.running }
 
-    /// Нужен ли сейчас вход Apollo: есть включённая цепочка хотя бы с одним плагином не в байпасе.
-    /// Пустые цепочки и цепочки, где всё в байпасе, звук не меняют, поэтому вход (а с ним и доступ
-    /// к микрофону) не держим.
+    /// Whether the Apollo input is needed now: there is an enabled chain with at least one non-bypassed plugin.
+    /// Empty chains and chains where everything is bypassed don't change the sound, so we don't hold
+    /// the input (and with it the microphone access).
     public var needsInput: Bool {
         settings.running && settings.chains.contains { chain in
             chain.enabled && chain.plugins.contains { !$0.bypass && units[$0.id] != nil }
         }
     }
 
-    /// Через сколько закрывать вход, когда он перестал быть нужен: быстрый байпас туда-обратно
-    /// не должен дёргать устройство.
+    /// How long to wait before closing the input once it's no longer needed: a quick bypass back and forth
+    /// shouldn't poke the device.
     public var closeDelay: Duration = .seconds(2)
 
     public func unit(for pluginID: UUID) -> AVAudioUnit? { units[pluginID] }
 
-    /// «MIC/LINE/HIZ 1» или «VIRTUAL 1/2» по номерам каналов устройства.
+    /// "MIC/LINE/HIZ 1" or "VIRTUAL 1/2" by device channel numbers.
     public func channelLabel(_ channels: [Int], output: Bool) -> String {
         let names = (device ?? AudioDevices.apollo()).map { output ? $0.outputChannels : $0.inputChannels } ?? []
         let labels = channels.map { names.indices.contains($0) ? names[$0] : "\($0 + 1)" }
@@ -120,7 +120,7 @@ public final class AudioHost {
 
     public func chain(_ id: UUID) -> HostChainConfig? { settings.chains.first { $0.id == id } }
 
-    /// Задержка цепочки «вход → выход» в миллисекундах: драйвер, два буфера, плагины.
+    /// Chain latency "input → output" in milliseconds: driver, two buffers, plugins.
     public func latencyMS(_ chainID: UUID) -> Double? {
         guard let device, let chain = chain(chainID) else { return nil }
         let frames = Double(device.inputLatency + device.outputLatency + 2 * max(settings.bufferFrames, device.bufferFrames))
@@ -128,14 +128,14 @@ public final class AudioHost {
         return frames / max(device.sampleRate, 1) * 1000 + plugins * 1000
     }
 
-    // MARK: - Запуск
+    // MARK: - Start
 
-    /// Включает хост. Плагины создаются сразу (для этого вход не нужен), а вход Apollo
-    /// открывается, только когда есть хотя бы один работающий плагин.
+    /// Turns the host on. Plugins are created right away (that doesn't need the input), and the Apollo input
+    /// is opened only when there is at least one running plugin.
     public func start() async {
         guard !isEnabled || state == .stopped || isFailed else { return }
         guard let apollo = AudioDevices.apollo() else {
-            state = .failed("Apollo не найден среди аудиоустройств")
+            state = .failed(String(localized: "Apollo was not found among the audio devices"))
             return
         }
         device = AudioDevices.info(apollo.id) ?? apollo
@@ -174,7 +174,7 @@ public final class AudioHost {
         return false
     }
 
-    /// Открывает или закрывает вход по `needsInput`. Звать после любого изменения цепочек и байпаса.
+    /// Opens or closes the input according to `needsInput`. Call after any change to chains and bypass.
     public func updateInput() async {
         guard isEnabled else { return }
         if needsInput {
@@ -194,14 +194,14 @@ public final class AudioHost {
         opening = true
         defer { opening = false }
         guard let apollo = AudioDevices.apollo() else {
-            state = .failed("Apollo не найден среди аудиоустройств")
+            state = .failed(String(localized: "Apollo was not found among the audio devices"))
             return
         }
         guard await Self.requestInputAccess() else {
-            state = .failed("Нет доступа к входам: Системные настройки → Конфиденциальность → Микрофон → Apollo Mixer")
+            state = .failed(String(localized: "No access to the inputs: System Settings → Privacy → Microphone → Apollo Mixer"))
             return
         }
-        // Пока ждали ответ, всё могли выключить.
+        // While we waited for the reply, everything could have been turned off.
         guard needsInput else {
             state = .idle
             return
@@ -210,7 +210,7 @@ public final class AudioHost {
         do {
             try io.start(bufferFrames: settings.bufferFrames)
         } catch {
-            state = .failed("Не удалось открыть Apollo: \(error)")
+            state = .failed(String(localized: "Could not open Apollo: \(String(describing: error))"))
             return
         }
         self.io = io
@@ -255,7 +255,7 @@ public final class AudioHost {
         }
     }
 
-    // MARK: - Цепочки
+    // MARK: - Chains
 
     @discardableResult
     public func addChain(name: String, inputs: [Int], outputs: [Int]) -> UUID {
@@ -278,13 +278,13 @@ public final class AudioHost {
         changed()
     }
 
-    // MARK: - Плагины
+    // MARK: - Plugins
 
-    /// Ставит AU-эффект в конец цепочки (или на позицию `at`).
+    /// Puts an AU effect at the end of a chain (or at position `at`).
     @discardableResult
     public func addPlugin(_ entry: PluginEntry, to chainID: UUID, at position: Int? = nil) async -> UUID? {
         guard let codes = entry.componentCodes, codes.count == 3 else {
-            pluginErrors[chainID] = "\(entry.name): это не Audio Unit"
+            pluginErrors[chainID] = String(localized: "\(entry.name): this is not an Audio Unit")
             return nil
         }
         let slot = HostPluginSlot(name: entry.name, vendor: entry.vendor, codes: codes)
@@ -324,7 +324,7 @@ public final class AudioHost {
                 settings.chains[index].plugins[slot].bypass = bypass
             }
         }
-        // Байпас — флаг, который аудиопоток читает сам: граф не пересобирается.
+        // Bypass is a flag the audio thread reads itself: the graph isn't rebuilt.
         bypassFlags[pluginID]?.pointee = bypass
         persist()
         Task { await updateInput() }
@@ -337,7 +337,7 @@ public final class AudioHost {
         return nil
     }
 
-    /// Снимает состояние всех плагинов в настройки и пишет на диск.
+    /// Captures the state of all plugins into the settings and writes them to disk.
     public func captureStates() {
         for index in settings.chains.indices {
             for slot in settings.chains[index].plugins.indices {
@@ -350,15 +350,15 @@ public final class AudioHost {
         persist()
     }
 
-    /// Цепочки со свежими состояниями плагинов — для снимка сессии.
+    /// Chains with fresh plugin states — for the session snapshot.
     public func snapshotChains() -> [HostChainConfig] {
         captureStates()
         return settings.chains
     }
 
-    /// Приводит цепочки к сохранённым в сессии. Если состав тот же (цепочки, плагины, каналы),
-    /// плагины не пересоздаются: меняются только их состояния, байпас и усиление.
-    /// Возвращает число изменённых цепочек/плагинов.
+    /// Brings the chains in line with those saved in the session. If the composition is the same (chains, plugins, channels),
+    /// the plugins aren't recreated: only their states, bypass and gain change.
+    /// Returns the number of changed chains/plugins.
     @discardableResult
     public func restoreChains(_ target: [HostChainConfig]) async -> Int {
         captureStates()
@@ -394,7 +394,7 @@ public final class AudioHost {
             if changes > 0 { changed() }
             return changes
         }
-        // Состав другой: старые плагины освобождаются, новые создаются из сохранённых состояний.
+        // A different composition: old plugins are released, new ones are created from the saved states.
         for chain in settings.chains {
             for plugin in chain.plugins { release(plugin.id) }
         }
@@ -413,7 +413,7 @@ public final class AudioHost {
         return changes
     }
 
-    // MARK: - Внутреннее
+    // MARK: - Internals
 
     private func instantiate(_ slot: HostPluginSlot) async {
         guard let device else { return }
@@ -437,12 +437,12 @@ public final class AudioHost {
         }
     }
 
-    /// Стерео на входе и выходе; если плагин не умеет — моно-варианты.
+    /// Stereo on input and output; if the plugin can't, mono variants.
     static func configure(_ au: AUAudioUnit, sampleRate: Double) throws {
         au.maximumFramesToRender = AUAudioFrameCount(RenderGraph.maxFrames)
         let stereo = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2)!
         let mono = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
-        guard au.outputBusses.count > 0 else { throw HostError("у плагина нет аудиовыхода") }
+        guard au.outputBusses.count > 0 else { throw HostError(String(localized: "the plugin has no audio output")) }
         let hasInput = au.inputBusses.count > 0
         for (input, output) in [(stereo, stereo), (mono, stereo), (mono, mono)] {
             do {
@@ -455,14 +455,14 @@ public final class AudioHost {
                 continue
             }
         }
-        throw HostError("плагин не принимает ни стерео, ни моно")
+        throw HostError(String(localized: "the plugin accepts neither stereo nor mono"))
     }
 
     private func release(_ pluginID: UUID) {
         if let unit = units.removeValue(forKey: pluginID) {
             unit.auAudioUnit.deallocateRenderResources()
         }
-        // Флаг байпаса может читать старый граф ещё ~2 с: освобождаем позже.
+        // The bypass flag may still be read by the old graph for ~2 s: release later.
         if let flag = bypassFlags.removeValue(forKey: pluginID) {
             Task {
                 try? await Task.sleep(for: .seconds(3))
@@ -478,7 +478,7 @@ public final class AudioHost {
         Task { await updateInput() }
     }
 
-    /// Собирает граф из настроек и созданных плагинов и подменяет его в аудиопотоке.
+    /// Builds the graph from the settings and created plugins and swaps it into the audio thread.
     private func rebuild() {
         guard let io else { return }
         var built: [RenderGraph.Chain] = []
@@ -517,7 +517,7 @@ public final class AudioHost {
                 self.load = io.load
                 self.overloads = io.overloads
                 tick += 1
-                // Раз в 30 секунд сохраняем, что накрутили в окнах плагинов.
+                // Every 30 seconds we save whatever was tweaked in the plugin windows.
                 if tick % 300 == 0 { self.captureStates() }
             }
         }
@@ -530,7 +530,7 @@ public final class AudioHost {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(settings).write(to: storeURL, options: .atomic)
         } catch {
-            // Не критично: в следующий раз сохранится.
+            // Not critical: it'll be saved next time.
         }
     }
 }

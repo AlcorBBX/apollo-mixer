@@ -1,6 +1,6 @@
 import Foundation
 
-/// Свойство объекта Engine вместе с метаданными из `get`.
+/// A property of an Engine object together with the metadata from `get`.
 public struct PropertyInfo: Sendable, Equatable {
     public var value: JSONValue
     public var type: String?
@@ -8,7 +8,7 @@ public struct PropertyInfo: Sendable, Equatable {
     public var max: Double?
     public var choices: [JSONValue]?
     public var readonly: Bool
-    /// Значение по умолчанию из Engine (`default`): у имени полосы это заводское имя.
+    /// The default value from the Engine (`default`): for a strip name it is the factory name.
     public var defaultValue: JSONValue?
 
     public init(value: JSONValue, type: String? = nil, min: Double? = nil, max: Double? = nil, choices: [JSONValue]? = nil, readonly: Bool = false, defaultValue: JSONValue? = nil) {
@@ -21,7 +21,7 @@ public struct PropertyInfo: Sendable, Equatable {
         self.readonly = readonly
     }
 
-    /// Строковые варианты enum. Для `SampleRate` и подобных вариант — объект с `value`.
+    /// String options of an enum. For `SampleRate` and similar, an option is an object with `value`.
     public var choiceValues: [JSONValue] {
         (choices ?? []).map { item in
             if case .object(let fields) = item, let inner = fields["value"] { return inner }
@@ -31,16 +31,16 @@ public struct PropertyInfo: Sendable, Equatable {
 }
 
 public enum PropertyTree {
-    /// Раскладывает узел `{properties, children}` в словарь `путь свойства → PropertyInfo`.
-    /// Путь свойства — без `/value`: `/devices/0/inputs/0/preamps/0/Pad`.
+    /// Flattens a `{properties, children}` node into a `property path → PropertyInfo` dictionary.
+    /// The property path is without `/value`: `/devices/0/inputs/0/preamps/0/Pad`.
     public static func flatten(_ node: JSONValue, at path: String) -> [String: PropertyInfo] {
         var result: [String: PropertyInfo] = [:]
         collect(node, path: normalized(path), into: &result)
         return result
     }
 
-    /// Путь свойства из пути сообщения подписки: `.../Pad/value` → `.../Pad`.
-    /// Другие хвосты (`/enabled`, `/values`) — не значение, возвращается nil.
+    /// Property path from a subscription message path: `.../Pad/value` → `.../Pad`.
+    /// Other tails (`/enabled`, `/values`) aren't a value; nil is returned.
     public static func propertyPath(fromMessagePath path: String) -> String? {
         guard path.hasSuffix("/value") else { return nil }
         return String(path.dropLast("/value".count))

@@ -8,15 +8,15 @@ public enum MixerClientError: Error, Equatable, Sendable, CustomStringConvertibl
     public var description: String {
         switch self {
         case .notConnected:
-            return "нет соединения"
+            return String(localized: "not connected")
         case .timeout:
-            return "нет ответа до таймаута"
+            return String(localized: "no reply before the timeout")
         case .disconnected:
-            return "соединение закрыто"
+            return String(localized: "connection closed")
         case .emptyPath:
-            return "пустой путь"
+            return String(localized: "empty path")
         case .invalidJSON(let detail):
-            return "некорректный JSON: \(detail)"
+            return String(localized: "invalid JSON: \(detail)")
         }
     }
 }

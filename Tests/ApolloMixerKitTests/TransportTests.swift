@@ -52,7 +52,7 @@ import Testing
     server.send(Data("{\"path\":\"/a\"".utf8))
     do {
         _ = try await client.awaitMatching(path: "/a")
-        Issue.record("незавершённый кадр не должен стать ответом")
+        Issue.record("an incomplete frame must not become a reply")
     } catch MixerClientError.timeout {
     }
     server.send(Data(",\"data\":true}\0".utf8))
@@ -138,10 +138,10 @@ import Testing
     server.drop()
     do {
         _ = try await client.get(path: "/devices/0/inputs/1/preamps/0/Gain/value")
-        Issue.record("обрыв не должен выглядеть как успех")
+        Issue.record("a dropped connection must not look like a success")
     } catch MixerClientError.disconnected {
     } catch {
-        Issue.record("неожиданная ошибка \(error)")
+        Issue.record("unexpected error \(error)")
     }
     server.stop()
 }

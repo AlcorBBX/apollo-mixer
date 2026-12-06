@@ -2,8 +2,8 @@ import AppKit
 import ApolloMixerKit
 import Observation
 
-/// Всё, что живёт столько же, сколько приложение: связь с Engine, каталог плагинов,
-/// MCP-сервер для ИИ и обновления.
+/// Everything that lives as long as the app: the Engine connection, the plugin catalog,
+/// the MCP server for the AI, and updates.
 @MainActor
 @Observable
 final class AppModel {
@@ -11,19 +11,19 @@ final class AppModel {
     let catalog = PluginCatalog()
     let updates = UpdateManager()
     let host = AudioHost()
-    /// Сессии, сцены, A/B, пресеты.
+    /// Sessions, scenes, A/B, presets.
     let sessions: SessionManager
     @ObservationIgnored let mcp: MCPServer
     @ObservationIgnored private let toolbox: MixerToolbox
     @ObservationIgnored private let hostTools: HostToolbox
     @ObservationIgnored private let sessionTools: SessionToolbox
-    /// Просьба открыть окно плагина (от ИИ). Главное окно ловит и вызывает openWindow.
+    /// Request to open a plugin window (from the AI). The main window catches it and calls openWindow.
     var pluginWindowRequest: String?
-    /// Выбранная полоса (путь Engine, `/devices/0/inputs/3`) — к ней относятся горячие клавиши.
+    /// Selected strip (Engine path, `/devices/0/inputs/3`) — keyboard shortcuts act on it.
     var selectedStrip: String?
-    /// Полоса, у которой сейчас открыто поле переименования.
+    /// Strip whose rename field is currently open.
     var renamingStrip: String?
-    /// Показывать полосы, скрытые через `ChannelHidden`.
+    /// Show strips hidden via `ChannelHidden`.
     var showHiddenStrips = false
 
     enum ServerState: Equatable {
@@ -54,14 +54,14 @@ final class AppModel {
         }
     }
 
-    // MARK: - Полосы
+    // MARK: - Strips
 
-    /// Входы, которые видны в микшере сейчас.
+    /// Inputs currently visible in the mixer.
     var shownInputs: [Int] {
         mixer.visibleInputs.filter { showHiddenStrips || !mixer.isHidden($0) }
     }
 
-    /// Порядок полос слева направо: входы, затем AUX. Для ⌥⌘← / ⌥⌘→.
+    /// Strip order left to right: inputs, then AUX. For ⌥⌘← / ⌥⌘→.
     var stripOrder: [String] {
         shownInputs.map { "/devices/0/inputs/\($0)" } + mixer.childIndices(of: "/devices/0/auxs").map { "/devices/0/auxs/\($0)" }
     }
@@ -107,12 +107,12 @@ final class AppModel {
         await mixer.start()
         await catalog.scan(session: mixer.connection == .connected ? mixer.session : nil)
         keepConnected()
-        // Хост плагинов поднимается сам, если в прошлый раз был включён.
+        // The plugin host starts on its own if it was enabled last time.
         if host.settings.running { await host.start() }
     }
 
-    /// Engine бывает недоступен секунды (перезапуск UA Connect, смена частоты, только что отключился
-    /// прошлый клиент). Пока связи нет — пробуем снова каждые 3 секунды.
+    /// The Engine can be unavailable for a few seconds (UA Connect restart, sample-rate change, the
+    /// previous client has just disconnected). While there is no connection, retry every 3 seconds.
     private func keepConnected() {
         Task { [weak self] in
             while !Task.isCancelled {
@@ -160,7 +160,7 @@ final class AppModel {
             try await mcp.start(port: port)
             server = .running(mcp.boundPort ?? port)
         } catch {
-            server = .failed("Порт \(port) занят или недоступен: \(error)")
+            server = .failed(String(localized: "Port \(String(port)) is busy or unavailable: \(String(describing: error))"))
         }
     }
 
@@ -168,18 +168,18 @@ final class AppModel {
         await catalog.scan(session: mixer.connection == .connected ? mixer.session : nil)
     }
 
-    /// Новая цепочка CPU-плагинов. Полоса VIRTUAL, куда она пишет, становится стерео, а хост включается.
+    /// New chain of CPU plugins. The VIRTUAL strip it writes to becomes stereo, and the host is enabled.
     func createChain(name: String, inputs: [Int], outputs: [Int]) {
         HostToolbox.createChain(host: host, mixer: mixer, name: name, inputs: inputs, outputs: outputs)
     }
 
-    /// Ставит новую сборку на место текущей и перезапускает приложение.
+    /// Puts the new build in place of the current one and restarts the app.
     func installUpdate() {
         do {
             host.captureStates()
             try updates.installAndRelaunch()
-            // Открытый sheet отменяет terminate («User canceled»): сначала закрываем листы,
-            // а если выход всё равно не случился — выходим жёстко, заменщик ждёт именно этого.
+            // An open sheet cancels terminate ("User canceled"): close the sheets first,
+            // and if the app still doesn't quit, exit hard — the replacer waits for exactly that.
             for window in NSApplication.shared.windows {
                 if let sheet = window.attachedSheet { window.endSheet(sheet) }
             }

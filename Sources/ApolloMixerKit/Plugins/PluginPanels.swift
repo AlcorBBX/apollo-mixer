@@ -1,11 +1,11 @@
 import Foundation
 
-/// Свои панели для частых UAD-плагинов. Панель описывает органы управления и ищет параметры плагина
-/// по именам (а не по индексам): у Legacy- и Collection-версий одного прибора порядок и набор параметров разные.
-/// Если обязательный параметр не нашёлся — панели нет, окно показывает обычную сетку.
+/// Own panels for common UAD plugins. A panel describes the controls and looks up the plugin's parameters
+/// by name (not by index): Legacy and Collection versions of the same device have different parameter order and sets.
+/// If a required parameter isn't found, there is no panel and the window shows the ordinary grid.
 public enum PluginPanels {
-    /// Найти панель для плагина в слоте. `effectName` — `EffectName` из Engine («UAD UA 1176SE Legacy»),
-    /// `isUnison` — слот Unison у преампа.
+    /// Find a panel for the plugin in a slot. `effectName` is the Engine's `EffectName` ("UAD UA 1176SE Legacy"),
+    /// `isUnison` — the preamp's Unison slot.
     public static func binding(effectName: String, isUnison: Bool, parameters: [(index: Int, name: String)]) -> PanelBinding? {
         let plugin = normalize(effectName.hasPrefix("UAD ") ? String(effectName.dropFirst(4)) : effectName)
         guard !plugin.isEmpty else { return nil }
@@ -15,13 +15,13 @@ public enum PluginPanels {
         return nil
     }
 
-    /// Только буквы и цифры в нижнем регистре: «Peak Reduction» → «peakreduction», «Comp/Limit» → «complimit».
+    /// Lowercase letters and digits only: "Peak Reduction" → "peakreduction", "Comp/Limit" → "complimit".
     public static func normalize(_ text: String) -> String {
         String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
     }
 
-    /// Сопоставление органов панели с параметрами. Сначала точные совпадения по всем органам, потом —
-    /// по началу имени для оставшихся («Peak Red» ← «peakred»). Каждый параметр достаётся одному органу.
+    /// Matching panel controls to parameters. First exact matches across all controls, then
+    /// by name prefix for the rest ("Peak Red" ← "peakred"). Each parameter goes to one control only.
     static func bind(_ spec: PanelSpec, parameters: [(index: Int, name: String)]) -> PanelBinding? {
         let names = parameters.map { (index: $0.index, key: normalize($0.name)) }
         var used = Set<Int>()
@@ -52,31 +52,31 @@ public enum PluginPanels {
         return PanelBinding(id: spec.id, title: spec.title, sections: sections, extras: extras)
     }
 
-    /// Не показываются нигде на панели: питание есть в шапке окна.
+    /// Not shown anywhere on the panel: power is in the window header.
     static let hidden: Set<String> = ["power"]
 
-    // MARK: - Панели
+    // MARK: - Panels
 
     public static let all: [PanelSpec] = [unison, ua1176, la2a, pultec]
 
-    /// Общая раскладка для Unison-преампов: входная секция, усиление, выход. Всё остальное
-    /// (EQ и компрессор канальных линеек) — сеткой под ней.
+    /// Shared layout for Unison preamps: input section, gain, output. Everything else
+    /// (EQ and compressor of the channel strips) goes in a grid below it.
     static let unison = PanelSpec(
         id: "unison",
-        title: "Unison-преамп",
+        title: String(localized: "Unison preamp"),
         sections: [
-            .init(title: "Вход", controls: [
-                .init("inputSelect", "Вход", ["inputselect", "input", "micline", "source"]),
-                .init("impedance", "Импеданс", ["impedance", "inputimpedance", "micimpedance", "imp", "z"]),
+            .init(title: String(localized: "Input"), controls: [
+                .init("inputSelect", String(localized: "Input"), ["inputselect", "input", "micline", "source"]),
+                .init("impedance", String(localized: "Impedance"), ["impedance", "inputimpedance", "micimpedance", "imp", "z"]),
                 .init("pad", "Pad", ["pad", "micpad"]),
                 .init("lowCut", "Low Cut", ["lowcut", "hpf", "highpass", "lowcutfilter", "hipass"]),
-                .init("phase", "Фаза", ["phase", "polarity"]),
+                .init("phase", String(localized: "Phase"), ["phase", "polarity"]),
             ]),
-            .init(title: "Усиление", controls: [
+            .init(title: String(localized: "Gain"), controls: [
                 .init("gain", "Gain", ["gain", "micgain", "preampgain", "inputgain", "pregain"], required: true, style: .large),
-                .init("drive", "Драйв", ["drive", "heat", "saturation"], style: .large),
-                .init("level", "Уровень", ["level", "preamplevel", "linelevel", "trim"], style: .large),
-                .init("output", "Выход", ["output", "outputlevel", "outputgain", "out", "master"], style: .large),
+                .init("drive", String(localized: "Drive"), ["drive", "heat", "saturation"], style: .large),
+                .init("level", String(localized: "Level"), ["level", "preamplevel", "linelevel", "trim"], style: .large),
+                .init("output", String(localized: "Output"), ["output", "outputlevel", "outputgain", "out", "master"], style: .large),
             ]),
         ],
         matches: { _, isUnison in isUnison }
@@ -88,16 +88,16 @@ public enum PluginPanels {
         title: "1176",
         sections: [
             .init(title: "", controls: [
-                .init("input", "Вход", ["input", "inputgain"], required: true, style: .large),
-                .init("output", "Выход", ["output", "outputgain"], required: true, style: .large),
-                .init("attack", "Атака", ["attack"], required: true),
-                .init("release", "Отпускание", ["release"], required: true),
+                .init("input", String(localized: "Input"), ["input", "inputgain"], required: true, style: .large),
+                .init("output", String(localized: "Output"), ["output", "outputgain"], required: true, style: .large),
+                .init("attack", String(localized: "Attack"), ["attack"], required: true),
+                .init("release", String(localized: "Release"), ["release"], required: true),
             ]),
             .init(title: "", controls: [
                 .init("ratio", "Ratio", ["ratio"], required: true, style: .buttons),
             ]),
             .init(title: "", controls: [
-                .init("meter", "Метр", ["meter", "metermode", "vumeter"], style: .buttons),
+                .init("meter", String(localized: "Meter"), ["meter", "metermode", "vumeter"], style: .buttons),
                 .init("mix", "Mix", ["mix", "wetdry", "drywet", "wetdrymix"]),
             ]),
         ],
@@ -113,38 +113,38 @@ public enum PluginPanels {
                 .init("gain", "Gain", ["gain", "outputgain", "makeup", "output"], required: true, style: .large),
                 .init("peakReduction", "Peak Reduction", ["peakreduction", "peakreduct", "peakred", "reduction", "peak"], required: true, style: .large),
             ]),
-            .init(title: "Режим", controls: [
+            .init(title: String(localized: "Mode"), controls: [
                 .init("mode", "Comp / Limit", ["complimit", "compressorlimiter", "compresslimit", "limit", "mode", "complim"], style: .buttons),
                 .init("emphasis", "Emphasis", ["emphasis", "hfemphasis", "rlemphasis", "r37"]),
-                .init("meter", "Метр", ["meter", "metermode", "vumeter"], style: .buttons),
+                .init("meter", String(localized: "Meter"), ["meter", "metermode", "vumeter"], style: .buttons),
                 .init("mix", "Mix", ["mix", "wetdry", "drywet", "wetdrymix"]),
             ]),
         ],
         matches: { name, _ in name.contains("la2a") }
     )
 
-    /// Pultec EQP-1A: Legacy и Collection.
+    /// Pultec EQP-1A: Legacy and Collection.
     static let pultec = PanelSpec(
         id: "eqp1a",
         title: "EQP-1A",
         sections: [
-            .init(title: "Низ", controls: [
-                .init("lfFreq", "Частота", ["lowfreq", "lffreq", "lowfrequency", "lfcps", "cps"], style: .buttons),
+            .init(title: String(localized: "Low"), controls: [
+                .init("lfFreq", String(localized: "Frequency"), ["lowfreq", "lffreq", "lowfrequency", "lfcps", "cps"], style: .buttons),
                 .init("lfBoost", "Boost", ["lfboost", "lowboost", "lowfreqboost"], required: true, style: .large),
                 .init("lfAtten", "Atten", ["lfatten", "lowatten", "lfattenuation", "lowattenuation"], required: true, style: .large),
             ]),
-            .init(title: "Верх", controls: [
-                .init("hfFreq", "Частота", ["highfreq", "hffreq", "hfboostfreq", "highfrequency", "hfkcs"], style: .buttons),
+            .init(title: String(localized: "High"), controls: [
+                .init("hfFreq", String(localized: "Frequency"), ["highfreq", "hffreq", "hfboostfreq", "highfrequency", "hfkcs"], style: .buttons),
                 .init("hfBoost", "Boost", ["hfboost", "highboost", "highfreqboost"], required: true, style: .large),
-                .init("hfQ", "Ширина", ["hfq", "bandwidth", "hfbandwidth", "hfbw", "q"]),
+                .init("hfQ", String(localized: "Width"), ["hfq", "bandwidth", "hfbandwidth", "hfbw", "q"]),
             ]),
-            .init(title: "Срез верха", controls: [
+            .init(title: String(localized: "High cut"), controls: [
                 .init("hfAttenFreq", "Atten Sel", ["hfattenfreq", "attensel", "attenfreq", "hfattensel", "attenselect"], style: .buttons),
                 .init("hfAtten", "Atten", ["hfatten", "highatten", "hfattenuation", "highattenuation"], required: true, style: .large),
             ]),
             .init(title: "", controls: [
                 .init("enable", "EQ", ["enable", "eqin", "in", "inout", "bypass"]),
-                .init("output", "Выход", ["output", "outputgain", "gain"]),
+                .init("output", String(localized: "Output"), ["output", "outputgain", "gain"]),
             ]),
         ],
         matches: { name, _ in name.contains("eqp1a") }
@@ -152,18 +152,18 @@ public enum PluginPanels {
 }
 
 public enum PanelControlStyle: Sendable, Equatable {
-    /// Обычная ручка или переключатель.
+    /// A normal knob or switch.
     case standard
-    /// Крупная ручка: главные органы прибора.
+    /// A large knob: the device's main controls.
     case large
-    /// Ступенчатый параметр — ряд кнопок (ratio 1176, частоты Pultec).
+    /// A stepped parameter — a row of buttons (1176 ratio, Pultec frequencies).
     case buttons
 }
 
 public struct PanelControl: Sendable {
     public let key: String
     public let label: String
-    /// Нормализованные имена параметра (`PluginPanels.normalize`), по порядку предпочтения.
+    /// Normalized parameter names (`PluginPanels.normalize`), in order of preference.
     public let aliases: [String]
     public let required: Bool
     public let style: PanelControlStyle
@@ -186,11 +186,11 @@ public struct PanelSpec: Sendable {
     public let id: String
     public let title: String
     public let sections: [PanelSection]
-    /// По нормализованному имени плагина и признаку слота Unison.
+    /// By normalized plugin name and the Unison slot flag.
     public let matches: @Sendable (String, Bool) -> Bool
 }
 
-/// Панель, привязанная к параметрам конкретного плагина.
+/// A panel bound to the parameters of a specific plugin.
 public struct PanelBinding: Sendable, Equatable {
     public struct Item: Sendable, Equatable, Identifiable {
         public let key: String
@@ -209,10 +209,10 @@ public struct PanelBinding: Sendable, Equatable {
     public let id: String
     public let title: String
     public let sections: [Section]
-    /// Параметры, которых нет на панели (кроме питания), — показываются сеткой под ней.
+    /// Parameters that aren't on the panel (except power) are shown as a grid below it.
     public let extras: [Int]
 
-    /// Индекс параметра органа `key`.
+    /// Index of the parameter for the control `key`.
     public func index(_ key: String) -> Int? {
         sections.lazy.flatMap(\.items).first { $0.key == key }?.index
     }

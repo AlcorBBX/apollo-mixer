@@ -1,10 +1,10 @@
 import Foundation
 
-/// Снимок микшера: значения свойств Engine по путям и CPU-цепочки хоста.
+/// A mixer snapshot: Engine property values by path and the host's CPU chains.
 ///
-/// Пути — абсолютные (`/devices/0/inputs/0/FaderLevel`), значения — как их отдаёт Engine.
-/// Параметры плагинов хранятся по `.../parameters/N/NormalizedValue`; вместе с ними в снимке
-/// лежит `EffectName` слота, так что при загрузке параметры применяются только к тому же плагину.
+/// Paths are absolute (`/devices/0/inputs/0/FaderLevel`), values are as the Engine reports them.
+/// Plugin parameters are stored by `.../parameters/N/NormalizedValue`; the snapshot also holds
+/// the slot's `EffectName`, so on load parameters are applied only to the same plugin.
 public struct MixerSnapshot: Codable, Equatable, Sendable {
     public static let currentFormat = 1
     public static let fileExtension = "apollosession"
@@ -14,7 +14,7 @@ public struct MixerSnapshot: Codable, Equatable, Sendable {
     public var created: Date
     public var device: String?
     public var values: [String: JSONValue]
-    /// CPU-цепочки (AU-хост). `nil` — снимок без хоста (сцены).
+    /// CPU chains (the AU host). `nil` — a snapshot without the host (scenes).
     public var host: [HostChainConfig]?
 
     public init(name: String, created: Date = Date(), device: String? = nil, values: [String: JSONValue], host: [HostChainConfig]? = nil) {
@@ -37,7 +37,7 @@ public struct MixerSnapshot: Codable, Equatable, Sendable {
         decoder.dateDecodingStrategy = .iso8601
         let snapshot = try decoder.decode(MixerSnapshot.self, from: data)
         guard snapshot.format <= currentFormat else {
-            throw SnapshotError("Файл сохранён более новой версией Apollo Mixer (формат \(snapshot.format)).")
+            throw SnapshotError(String(localized: "The file was saved by a newer version of Apollo Mixer (format \(snapshot.format))."))
         }
         return snapshot
     }
@@ -48,13 +48,13 @@ public struct SnapshotError: Error, CustomStringConvertible, Sendable {
     public init(_ message: String) { description = message }
 }
 
-// MARK: - Что попадает в снимок
+// MARK: - What goes into a snapshot
 
-/// Правила снимка: белый список свойств. Флаг `readonly` у Engine ненадёжен (`Name`, `Type` его не имеют),
-/// поэтому берётся только то, что пользователь меняет в микшере.
+/// Snapshot rules: a whitelist of properties. The Engine's `readonly` flag is unreliable (`Name`, `Type` don't have it),
+/// so only what the user changes in the mixer is taken.
 public enum SnapshotScope {
     static let device = "/devices/0"
-    /// Слоты вставок, которые показывает микшер (у Engine их 8, Console показывает 4).
+    /// Insert slots the mixer shows (the Engine has 8, Console shows 4).
     static let insertSlots = 0..<4
 
     static let inputProperties: Set<String> = ["FaderLevel", "Pan", "Pan2", "Mute", "Solo"]
@@ -63,10 +63,10 @@ public enum SnapshotScope {
     static let effectProperties: Set<String> = ["EffectName", "Power"]
     static let auxProperties: Set<String> = ["FaderLevel", "Mute", "MixToMono", "SendPostFader"]
     static let outputProperties: Set<String> = ["CRMonitorLevel", "Mute", "DimOn", "MixToMono"]
-    /// Источник наушников/LINE 3/4 (MIX/CUE) — только у выходов 0 и 1. У 5 и 6 Engine присылает «default» после ALT.
+    /// Headphone/LINE 3/4 source (MIX/CUE) — only on outputs 0 and 1. On 5 and 6 the Engine sends "default" after ALT.
     static let cueSourceOutputs: Set<Int> = [0, 1]
 
-    /// Берёт из зеркала Engine всё, что входит в снимок.
+    /// Takes everything that belongs in the snapshot from the Engine mirror.
     public static func capture(_ properties: [String: JSONValue]) -> [String: JSONValue] {
         var result: [String: JSONValue] = [:]
         for (path, value) in properties where includes(path, in: properties) {
@@ -75,7 +75,7 @@ public enum SnapshotScope {
         return result
     }
 
-    /// Входит ли свойство в снимок. `properties` нужен для условий вроде «IOType — только у входов с преампом».
+    /// Whether the property belongs in the snapshot. `properties` is needed for conditions like "IOType — only on inputs with a preamp".
     public static func includes(_ path: String, in properties: [String: JSONValue]) -> Bool {
         guard path.hasPrefix(device + "/") else { return false }
         let parts = path.dropFirst(device.count + 1).split(separator: "/").map(String.init)
@@ -84,7 +84,7 @@ public enum SnapshotScope {
         switch parts[0] {
         case "inputs":
             let base = "\(device)/inputs/\(index)"
-            // Полоса без IOType — служебная (N/A), talkback живёт своей жизнью.
+            // A strip without IOType is a service one (N/A); talkback lives its own life.
             guard let type = properties[base + "/IOType"]?.stringValue, type != "TalkbackMic" else { return false }
             return channelIncludes(rest, base: base, index: index, properties: properties)
         case "auxs":
@@ -99,36 +99,36 @@ public enum SnapshotScope {
         }
     }
 
-    /// `rest` — путь внутри полосы входа: `["FaderLevel"]`, `["preamps", "0", "Gain"]`, `["effects", "1", "parameters", "3", "NormalizedValue"]`.
+    /// `rest` — the path inside an input strip: `["FaderLevel"]`, `["preamps", "0", "Gain"]`, `["effects", "1", "parameters", "3", "NormalizedValue"]`.
     static func channelIncludes(_ rest: [String], base: String, index: Int, properties: [String: JSONValue]) -> Bool {
         let hasPreamp = properties[base + "/preamps/0/Gain"] != nil
         if rest.count == 1 {
             if inputProperties.contains(rest[0]) { return true }
             if rest[0] == "IOType" { return hasPreamp }
-            // Stereo пишется по левой половине пары, правая следует за ней.
+            // Stereo is written by the left half of the pair, the right one follows it.
             if rest[0] == "Stereo" { return index % 2 == 0 }
             return false
         }
         if rest[0] == "sends", rest.count == 3 { return sendProperties.contains(rest[2]) }
         if rest[0] == "preamps", rest.count >= 3, rest[1] == "0" {
             if rest.count == 3 { return preampProperties.contains(rest[2]) }
-            // Слот Unison: preamps/0/effects/0/…
+            // Unison slot: preamps/0/effects/0/…
             if rest[2] == "effects", rest.count >= 5, rest[3] == "0" { return effectIncludes(Array(rest.dropFirst(2))) }
             return false
         }
         return effectIncludes(rest)
     }
 
-    /// `rest` начинается с `effects`.
+    /// `rest` starts with `effects`.
     static func effectIncludes(_ rest: [String]) -> Bool {
         guard rest.count >= 3, rest[0] == "effects", let slot = Int(rest[1]), insertSlots.contains(slot) else { return false }
         if rest.count == 3 { return effectProperties.contains(rest[2]) }
         return rest.count == 5 && rest[2] == "parameters" && Int(rest[3]) != nil && rest[4] == "NormalizedValue"
     }
 
-    // MARK: - Разбор путей
+    // MARK: - Path parsing
 
-    /// Узел слота для пути параметра или свойства слота: `…/effects/1/parameters/3/NormalizedValue` → `…/effects/1`.
+    /// The slot node for a parameter or slot property path: `…/effects/1/parameters/3/NormalizedValue` → `…/effects/1`.
     public static func effectNode(of path: String) -> String? {
         guard let range = path.range(of: "/effects/", options: .backwards) else { return nil }
         let tail = path[range.upperBound...]
@@ -141,18 +141,18 @@ public enum SnapshotScope {
         path.hasSuffix("/NormalizedValue") && path.contains("/parameters/")
     }
 
-    /// Путь параметра без `/NormalizedValue` — так его ждут `SetTouch` и запись параметра.
+    /// Parameter path without `/NormalizedValue` — that's what `SetTouch` and the parameter write expect.
     public static func parameterPath(_ path: String) -> String {
         String(path.dropLast("/NormalizedValue".count))
     }
 }
 
-// MARK: - Разница
+// MARK: - Difference
 
-/// Что нужно записать, чтобы микшер пришёл к целевым значениям. Записи разложены по фазам:
-/// сначала структура (стерео, тип входа), потом смена плагинов, потом обычные значения и параметры.
-/// Параметры слотов, где меняется плагин, сюда не входят: они появятся только после загрузки,
-/// и их считает второй проход.
+/// What needs to be written for the mixer to reach the target values. Writes are split into phases:
+/// first structure (stereo, input type), then plugin swaps, then ordinary values and parameters.
+/// Parameters of slots where the plugin changes aren't included: they appear only after loading,
+/// and the second pass computes them.
 public struct SnapshotDiff: Equatable, Sendable {
     public struct Change: Equatable, Sendable {
         public let path: String
@@ -164,9 +164,9 @@ public struct SnapshotDiff: Equatable, Sendable {
     public var plugins: [Change] = []
     public var values: [Change] = []
     public var parameters: [Change] = []
-    /// Пути, которых нет в текущем микшере (другое устройство, параметр не пришёл): не применяются.
+    /// Paths that aren't in the current mixer (a different device, the parameter didn't arrive): not applied.
     public var missing: [String] = []
-    /// Параметры, отложенные до загрузки плагина.
+    /// Parameters deferred until the plugin is loaded.
     public var deferred: [String] = []
 
     public var all: [Change] { structure + plugins + values + parameters }
@@ -207,7 +207,7 @@ public struct SnapshotDiff: Equatable, Sendable {
         return diff
     }
 
-    /// Числа сравниваются с допуском: Engine округляет float, а bool иногда приходит числом.
+    /// Numbers are compared with a tolerance: the Engine rounds floats, and a bool sometimes arrives as a number.
     public static func same(_ a: JSONValue?, _ b: JSONValue?) -> Bool {
         switch (a, b) {
         case (nil, nil): return true

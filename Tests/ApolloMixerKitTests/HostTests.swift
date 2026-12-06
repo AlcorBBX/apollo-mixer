@@ -3,8 +3,8 @@ import AudioToolbox
 import Foundation
 import Testing
 
-/// VIRTUAL 1/2 идёт сразу за S/PDIF L/R: обе пары стерео, но правая половина S/PDIF
-/// не должна прятать левую половину VIRTUAL.
+/// VIRTUAL 1/2 comes right after S/PDIF L/R: both pairs are stereo, but the right half of S/PDIF
+/// must not hide the left half of VIRTUAL.
 @MainActor @Test func stereoPairsDoNotSwallowNextPair() {
     let mixer = MixerState()
     var values: [String: JSONValue] = [:]
@@ -12,7 +12,7 @@ import Testing
         (0, false, true), (1, false, true),    // ANALOG 1, 2
         (10, true, true), (11, true, false),   // S/PDIF L/R
         (12, true, true), (13, true, false),   // VIRTUAL 1/2
-        (14, false, false),                    // VIRTUAL 3 выключен
+        (14, false, false),                    // VIRTUAL 3 is off
     ]
     for (index, stereo, active) in strips {
         values["/devices/0/inputs/\(index)/Stereo"] = .bool(stereo)
@@ -71,19 +71,19 @@ import Testing
     #expect(throws: ToolError.self) { try tools.chain(["chain": .string("nope")]) }
 }
 
-/// Вход Apollo (микрофон для macOS) не нужен, пока нет ни одного работающего плагина.
+/// The Apollo input (a microphone to macOS) isn't needed while no plugin is running.
 @MainActor @Test func inputIsNotNeededWithoutActivePlugins() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("host-\(UUID()).json")
     defer { try? FileManager.default.removeItem(at: url) }
     let host = AudioHost(storeURL: url)
     #expect(!host.needsInput)
-    let chain = host.addChain(name: "Гитара", inputs: [0], outputs: [4, 5])
-    // Пустая цепочка: обрабатывать нечего.
+    let chain = host.addChain(name: "Guitar", inputs: [0], outputs: [4, 5])
+    // Empty chain: nothing to process.
     #expect(!host.needsInput)
     host.updateChain(chain) {
         $0.plugins.append(HostPluginSlot(name: "Fake", vendor: "Test", codes: [1, 2, 3], bypass: true))
     }
-    // Плагин в байпасе и хост выключен.
+    // The plugin is bypassed and the host is off.
     #expect(!host.needsInput)
     #expect(host.state == .stopped)
     #expect(!host.isEnabled)

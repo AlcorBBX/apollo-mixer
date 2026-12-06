@@ -26,7 +26,7 @@ public struct EngineMessage: Sendable, Equatable {
         self.rawText = rawText
     }
 
-    /// Совпадение пути запроса: сам объект или элемент `multi`.
+    /// Request path match: the object itself or a `multi` element.
     public func matching(path requested: String) -> EngineMessage? {
         if path == requested {
             return self
@@ -59,7 +59,7 @@ public enum MessageDecoder {
             throw MessageDecodeError.invalidJSON(error.localizedDescription)
         }
         guard let fields = object as? [String: Any] else {
-            throw MessageDecodeError.invalidJSON("корень ответа не объект")
+            throw MessageDecodeError.invalidJSON("the reply root is not an object")
         }
         guard let path = fields["path"] as? String else {
             throw MessageDecodeError.missingPath

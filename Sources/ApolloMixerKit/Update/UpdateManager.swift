@@ -1,13 +1,13 @@
 import Foundation
 import Observation
 
-/// Что известно о сборке, в которой мы сейчас работаем. Пишется `scripts/bundle.sh` в Info.plist.
+/// What is known about the build we're running in. Written by `scripts/bundle.sh` into Info.plist.
 public struct BuildInfo: Sendable, Equatable {
     public var version: String
     public var build: String
-    /// Момент начала сборки. Исходник новее — значит, сборка устарела.
+    /// The moment the build started. A newer source means the build is out of date.
     public var builtAt: Date?
-    /// Папка с исходниками (корень Swift-пакета), из которой собрано приложение.
+    /// The source folder (root of the Swift package) the app was built from.
     public var sourceRoot: URL?
 
     public init(version: String, build: String, builtAt: Date?, sourceRoot: URL?) {
@@ -30,18 +30,18 @@ public struct BuildInfo: Sendable, Equatable {
     }
 }
 
-/// Найденное обновление.
+/// A found update.
 public struct UpdateOffer: Sendable, Equatable {
     public var title: String
     public var details: [String]
 }
 
-/// Источник обновлений. Сейчас — локальные исходники; позже сюда встанет GitHub Releases
-/// (скачать подписанный .app, проверить, распаковать во временную папку — дальше тот же путь замены).
+/// Update source. For now — local sources; later GitHub Releases will go here
+/// (download the signed .app, verify, unpack into a temp folder — then the same replacement path).
 public protocol UpdateSource: Sendable {
     var name: String { get }
     func check(current: BuildInfo) async throws -> UpdateOffer?
-    /// Готовит новый .app во временном месте и возвращает путь к нему. `log` получает строки прогресса.
+    /// Prepares a new .app in a temporary location and returns the path to it. `log` receives progress lines.
     func prepare(current: BuildInfo, log: @escaping @Sendable (String) -> Void) async throws -> URL
 }
 
@@ -50,31 +50,31 @@ public struct UpdateError: Error, CustomStringConvertible, Sendable {
     public init(_ description: String) { self.description = description }
 }
 
-/// Обновление из исходников: файлы новее сборки → `scripts/bundle.sh release` в `build/.staging`.
+/// Update from sources: files newer than the build → `scripts/bundle.sh release` into `build/.staging`.
 public struct LocalSourceUpdater: UpdateSource {
-    public let name = "Локальные исходники"
-    /// Что считается исходником приложения.
+    public let name = String(localized: "Local sources")
+    /// What counts as the app's sources.
     static let watched = ["Sources", "Package.swift", "Package.resolved", "scripts/bundle.sh", "VERSION"]
 
     public init() {}
 
     public func check(current: BuildInfo) async throws -> UpdateOffer? {
-        guard let root = current.sourceRoot else { throw UpdateError("Сборка не знает, где исходники (нет ApolloSourceRoot). Соберите через scripts/bundle.sh.") }
+        guard let root = current.sourceRoot else { throw UpdateError(String(localized: "The build doesn't know where the sources are (no ApolloSourceRoot). Build via scripts/bundle.sh.")) }
         guard let builtAt = current.builtAt else { return nil }
         let changed = Self.changedFiles(root: root, since: builtAt)
         guard !changed.isEmpty else { return nil }
         let shown = changed.prefix(12).map { $0 }
         var details = shown
-        if changed.count > shown.count { details.append("…и ещё \(changed.count - shown.count)") }
-        return UpdateOffer(title: "Изменены исходники: \(changed.count)", details: details)
+        if changed.count > shown.count { details.append(String(localized: "…and \(changed.count - shown.count) more")) }
+        return UpdateOffer(title: String(localized: "Sources changed: \(changed.count)"), details: details)
     }
 
     public static func changedFiles(root: URL, since date: Date) -> [String] {
         let fileManager = FileManager.default
         var result: [String] = []
-        // Небольшой запас: файлы, сохранённые в ту же секунду, что и начало сборки, уже в ней.
+        // A small margin: files saved in the same second the build started are already in it.
         let threshold = date.addingTimeInterval(1)
-        // /var и /private/var: перечислитель отдаёт пути без симлинков.
+        // /var and /private/var: the enumerator returns paths without symlinks.
         let rootPath = root.resolvingSymlinksInPath().path
         for item in watched {
             let url = root.appendingPathComponent(item)
@@ -98,7 +98,7 @@ public struct LocalSourceUpdater: UpdateSource {
     }
 
     public func prepare(current: BuildInfo, log: @escaping @Sendable (String) -> Void) async throws -> URL {
-        guard let root = current.sourceRoot else { throw UpdateError("Неизвестна папка исходников.") }
+        guard let root = current.sourceRoot else { throw UpdateError(String(localized: "Source folder is unknown.")) }
         let staging = root.appendingPathComponent("build/.staging/ApolloMixer.app")
         try? FileManager.default.removeItem(at: staging)
 
@@ -107,7 +107,7 @@ public struct LocalSourceUpdater: UpdateSource {
         process.arguments = [root.appendingPathComponent("scripts/bundle.sh").path, "release"]
         process.currentDirectoryURL = root
         var environment = ProcessInfo.processInfo.environment
-        // У приложения из Finder короткий PATH: swift и codesign лежат в /usr/bin.
+        // An app launched from Finder has a short PATH: swift and codesign are in /usr/bin.
         environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "")
         environment["APP_OUT"] = staging.path
         process.environment = environment
@@ -134,15 +134,15 @@ public struct LocalSourceUpdater: UpdateSource {
         }
         pipe.fileHandleForReading.readabilityHandler = nil
         reader.flush()
-        guard status == 0 else { throw UpdateError("Сборка завершилась с кодом \(status). Подробности в журнале сборки.") }
+        guard status == 0 else { throw UpdateError(String(localized: "The build finished with code \(Int(status)). See the build log for details.")) }
         guard FileManager.default.fileExists(atPath: staging.appendingPathComponent("Contents/MacOS/ApolloMixer").path) else {
-            throw UpdateError("Сборка прошла, но \(staging.path) не появился.")
+            throw UpdateError(String(localized: "The build succeeded, but \(staging.path) did not appear."))
         }
         return staging
     }
 }
 
-/// Режет поток байтов на строки для журнала.
+/// Splits a byte stream into lines for the log.
 final class LineReader: @unchecked Sendable {
     private let lock = NSLock()
     private var buffer = Data()
@@ -171,7 +171,7 @@ final class LineReader: @unchecked Sendable {
     }
 }
 
-/// Проверка, сборка и замена приложения. UI только показывает состояние и жмёт кнопки.
+/// Checking, building and replacing the app. The UI only shows the state and presses buttons.
 @MainActor
 @Observable
 public final class UpdateManager {
@@ -208,7 +208,7 @@ public final class UpdateManager {
         return nil
     }
 
-    /// Фоновая проверка раз в `interval`. Во время сборки и после неё не трогает состояние.
+    /// Background check once per `interval`. During and after a build it doesn't touch the state.
     public func startWatching(every interval: Duration = .seconds(15)) {
         watcher?.cancel()
         watcher = Task { [weak self] in
@@ -237,12 +237,12 @@ public final class UpdateManager {
     public func build() async {
         if case .building = phase { return }
         phase = .building
-        buildLog = ["▶︎ \(source.name): сборка release…"]
+        buildLog = [String(localized: "▶︎ \(source.name): building release…")]
         do {
             let url = try await source.prepare(current: current) { line in
                 Task { @MainActor [weak self] in self?.append(line) }
             }
-            append("✓ Готово: \(url.path)")
+            append(String(localized: "✓ Done: \(url.path)"))
             phase = .ready(url)
         } catch {
             append("✗ \(error)")
@@ -255,10 +255,10 @@ public final class UpdateManager {
         if buildLog.count > 2000 { buildLog.removeFirst(buildLog.count - 2000) }
     }
 
-    /// Запускает заменщик: он ждёт выхода приложения, ставит новый .app на место текущего и открывает его.
-    /// После вызова приложение должно завершиться само (`NSApp.terminate`).
+    /// Starts the replacer: it waits for the app to exit, puts the new .app in place of the current one and opens it.
+    /// After the call the app must terminate itself (`NSApp.terminate`).
     public func installAndRelaunch(currentBundle: URL = Bundle.main.bundleURL) throws {
-        guard case .ready(let staged) = phase else { throw UpdateError("Новая сборка не готова.") }
+        guard case .ready(let staged) = phase else { throw UpdateError(String(localized: "The new build isn't ready.")) }
         let script = """
         PID=\(ProcessInfo.processInfo.processIdentifier)
         DEST=\(Self.shellQuote(currentBundle.path))

@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// TCP-клиент Engine. Один `receive` не считается одним сообщением протокола.
+/// The Engine's TCP client. A single `receive` is not counted as a single protocol message.
 public actor EngineConnection {
     private let endpoint: NWEndpoint
     private var connection: NWConnection?

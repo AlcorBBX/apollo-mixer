@@ -1,6 +1,6 @@
 import Foundation
 
-/// Описание инструмента MCP и его обработчик.
+/// MCP tool description and its handler.
 public struct MCPTool: Sendable {
     public typealias Handler = @MainActor @Sendable (_ arguments: [String: JSONValue], _ client: String) async throws -> JSONValue
 
@@ -21,14 +21,14 @@ public struct MCPTool: Sendable {
     }
 }
 
-/// Ошибка, которую видит ИИ как результат инструмента с `isError: true`.
+/// An error the AI sees as a tool result with `isError: true`.
 public struct ToolError: Error, CustomStringConvertible, Sendable {
     public let description: String
     public init(_ message: String) { description = message }
 }
 
-/// MCP поверх Streamable HTTP (спецификация 2025-06-18): POST /mcp с JSON-RPC, ответ — JSON.
-/// Потоков SSE нет: все инструменты отвечают сразу (подтверждение человеком ждёт внутри вызова).
+/// MCP over Streamable HTTP (spec 2025-06-18): POST /mcp with JSON-RPC, the reply is JSON.
+/// There are no SSE streams: all tools reply immediately (human confirmation is awaited inside the call).
 @MainActor
 public final class MCPServer {
     public static let supportedVersions = ["2025-06-18", "2025-03-26", "2024-11-05"]
@@ -71,7 +71,7 @@ public final class MCPServer {
     // MARK: - HTTP
 
     func handleHTTP(_ request: HTTPRequest) async -> HTTPResponse {
-        // Защита от DNS rebinding: браузерные запросы допускаются только с локальных страниц.
+        // DNS rebinding protection: browser requests are allowed only from local pages.
         if let origin = request.header("origin"), !Self.isLocalOrigin(origin) {
             return .json(#"{"error":"forbidden origin"}"#, status: 403)
         }
@@ -84,7 +84,7 @@ public final class MCPServer {
             if let id = request.header("mcp-session-id") { sessions[id] = nil }
             return HTTPResponse(status: 200)
         default:
-            // GET (поток уведомлений от сервера) не поддерживается — так разрешает спецификация.
+            // GET (a server-to-client notification stream) isn't supported — the spec allows that.
             return HTTPResponse(status: 405, headers: ["Allow": "POST, DELETE"])
         }
 
@@ -118,7 +118,7 @@ public final class MCPServer {
     public func handleMessage(_ message: JSONValue, sessionID: String?) async -> (reply: JSONValue?, newSession: String?) {
         guard case .object(let fields) = message, let method = fields["method"]?.stringValue else {
             if case .object(let fields) = message, fields["result"] != nil || fields["error"] != nil {
-                return (nil, nil) // ответ клиента на наш запрос — не используем
+                return (nil, nil) // the client's reply to our request — we don't use it
             }
             return (Self.errorResponse(id: .null, code: -32600, message: "Invalid Request"), nil)
         }
@@ -126,14 +126,14 @@ public final class MCPServer {
         let params: [String: JSONValue]
         if case .object(let p)? = fields["params"] { params = p } else { params = [:] }
 
-        // Уведомления (без id) не получают ответа.
+        // Notifications (without an id) get no reply.
         guard let id else { return (nil, nil) }
 
         switch method {
         case "initialize":
             let requested = params["protocolVersion"]?.stringValue ?? Self.supportedVersions[0]
             let version = Self.supportedVersions.contains(requested) ? requested : Self.supportedVersions[0]
-            var client = "ИИ"
+            var client = String(localized: "AI")
             if case .object(let info)? = params["clientInfo"], let name = info["name"]?.stringValue, !name.isEmpty {
                 client = Self.prettyClientName(name)
             }
@@ -176,7 +176,7 @@ public final class MCPServer {
             }
             var arguments: [String: JSONValue] = [:]
             if case .object(let args)? = params["arguments"] { arguments = args }
-            let client = sessionID.flatMap { sessions[$0] } ?? "ИИ"
+            let client = sessionID.flatMap { sessions[$0] } ?? String(localized: "AI")
             do {
                 let value = try await tool.handler(arguments, client)
                 return (Self.success(id: id, result: Self.toolResult(value, isError: false)), nil)

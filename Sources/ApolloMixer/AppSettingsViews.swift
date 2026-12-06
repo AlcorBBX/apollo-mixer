@@ -2,7 +2,7 @@ import AppKit
 import ApolloMixerKit
 import SwiftUI
 
-/// Настройки → ИИ: MCP-сервер и как к нему подключиться.
+/// Settings → AI: the MCP server and how to connect to it.
 struct AISettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var portText = ""
@@ -11,39 +11,39 @@ struct AISettingsView: View {
         let agent = app.mixer.agent
         Form {
             Section {
-                Toggle("Разрешить ИИ управлять микшером", isOn: Binding(
+                Toggle("Allow the AI to control the mixer", isOn: Binding(
                     get: { app.aiEnabled },
                     set: { value in Task { await app.setAIEnabled(value) } }
                 ))
-                LabeledContent("Сервер") {
+                LabeledContent("Server") {
                     switch app.server {
-                    case .running(let port): Text("работает · 127.0.0.1:\(port)").foregroundStyle(.green)
-                    case .stopped: Text("выключен").foregroundStyle(.secondary)
+                    case .running(let port): Text("running · 127.0.0.1:\(String(port))").foregroundStyle(.green)
+                    case .stopped: Text("off").foregroundStyle(.secondary)
                     case .failed(let reason): Text(reason).foregroundStyle(Theme.danger)
                     }
                 }
                 HStack {
-                    TextField("Порт", text: $portText)
+                    TextField("Port", text: $portText)
                         .frame(width: 90)
-                    Button("Применить") {
+                    Button("Apply") {
                         if let port = UInt16(portText) { Task { await app.applyPort(port) } }
                     }
                     .disabled(UInt16(portText) == nil || UInt16(portText) == app.port)
                 }
-                LabeledContent("Доступ") {
+                LabeledContent("Access") {
                     switch agent.access {
                     case .allowed:
-                        Button("Забрать управление") { agent.takeBack() }
+                        Button("Take back control") { agent.takeBack() }
                     case .paused:
-                        Button("Вернуть ИИ") { agent.giveBack() }
+                        Button("Give back to AI") { agent.giveBack() }
                     case .off:
-                        Text("выключен")
+                        Text("off")
                     }
                 }
             } header: {
-                Text("MCP-сервер")
+                Text("MCP server")
             } footer: {
-                Text("Сервер слушает только этот компьютер. 48V, смена частоты/клока и резкий подъём громкости мониторов ИИ делает только после вашего «Разрешить».")
+                Text("The server listens on this computer only. The AI performs 48V, sample-rate/clock changes and sudden monitor volume jumps only after your “Allow”.")
             }
 
             Section("Claude Code") {
@@ -55,7 +55,7 @@ struct AISettingsView: View {
             } header: {
                 Text("Claude Desktop")
             } footer: {
-                Text("Добавьте в ~/Library/Application Support/Claude/claude_desktop_config.json в раздел mcpServers и перезапустите Claude. Мост apollo-mcp лежит внутри приложения.")
+                Text("Add this to the mcpServers section of ~/Library/Application Support/Claude/claude_desktop_config.json and restart Claude. The apollo-mcp bridge is inside the app.")
             }
         }
         .formStyle(.grouped)
@@ -84,7 +84,7 @@ struct CopyRow: View {
                 .textSelection(.enabled)
                 .lineLimit(lines...max(lines, 10))
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(copied ? "Скопировано" : "Копировать") {
+            Button(copied ? String(localized: "Copied") : String(localized: "Copy")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
                 copied = true
@@ -97,32 +97,32 @@ struct CopyRow: View {
     }
 }
 
-/// Настройки → Обновления.
+/// Settings → Updates.
 struct UpdateSettingsView: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
         let updates = app.updates
         Form {
-            Section("Эта сборка") {
-                LabeledContent("Версия", value: "\(updates.current.version) (\(updates.current.build))")
+            Section("This build") {
+                LabeledContent("Version", value: "\(updates.current.version) (\(updates.current.build))")
                 if let date = updates.current.builtAt {
-                    LabeledContent("Собрана", value: date.formatted(date: .abbreviated, time: .shortened))
+                    LabeledContent("Built", value: date.formatted(date: .abbreviated, time: .shortened))
                 }
-                LabeledContent("Исходники", value: updates.current.sourceRoot?.path ?? "неизвестно")
-                LabeledContent("Источник обновлений", value: updates.source.name)
+                LabeledContent("Source", value: updates.current.sourceRoot?.path ?? String(localized: "unknown"))
+                LabeledContent("Update source", value: updates.source.name)
             }
             Section {
                 UpdateStatusRow()
             } footer: {
-                Text("Приложение раз в 15 секунд сверяет исходники со своей сборкой. «Обновить» собирает release через scripts/bundle.sh, подменяет приложение и перезапускает его. Позже сюда добавится GitHub Releases.")
+                Text("Every 15 seconds the app compares the sources with its own build. “Update” builds a release via scripts/bundle.sh, swaps the app and restarts it. GitHub Releases will be added here later.")
             }
         }
         .formStyle(.grouped)
     }
 }
 
-/// Строка статуса с кнопками — общая для настроек и окна обновления.
+/// Status row with buttons — shared by settings and the update window.
 struct UpdateStatusRow: View {
     @Environment(AppModel.self) private var app
 
@@ -133,22 +133,22 @@ struct UpdateStatusRow: View {
             case .idle, .checking:
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text("Проверяю…")
+                    Text("Checking…")
                 }
             case .upToDate:
                 HStack {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text("Сборка свежая")
+                    Text("Build is up to date")
                     Spacer()
-                    Button("Проверить") { Task { await updates.check() } }
-                    Button("Пересобрать всё равно") { Task { await updates.build() } }
+                    Button("Check") { Task { await updates.check() } }
+                    Button("Rebuild anyway") { Task { await updates.build() } }
                 }
             case .available(let offer):
                 HStack {
                     Image(systemName: "arrow.down.circle.fill").foregroundStyle(.green)
                     Text(offer.title)
                     Spacer()
-                    Button("Обновить") { Task { await updates.build() } }
+                    Button("Update") { Task { await updates.build() } }
                         .buttonStyle(.borderedProminent)
                 }
                 Text(offer.details.joined(separator: "\n"))
@@ -157,14 +157,14 @@ struct UpdateStatusRow: View {
             case .building:
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text("Собираю release… Приложение работает как обычно.")
+                    Text("Building release… The app works as usual.")
                 }
             case .ready:
                 HStack {
                     Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
-                    Text("Новая сборка готова")
+                    Text("New build is ready")
                     Spacer()
-                    Button("Перезапустить") { app.installUpdate() }
+                    Button("Restart") { app.installUpdate() }
                         .buttonStyle(.borderedProminent)
                 }
             case .failed(let reason):
@@ -172,14 +172,14 @@ struct UpdateStatusRow: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Text(reason).font(.caption)
                     Spacer()
-                    Button("Ещё раз") { Task { await updates.check() } }
+                    Button("Again") { Task { await updates.check() } }
                 }
             }
         }
     }
 }
 
-/// Окно обновления из статус-бара: статус и журнал сборки.
+/// Update window from the status bar: status and build log.
 struct UpdateView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -187,9 +187,9 @@ struct UpdateView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Обновление Apollo Mixer").font(.headline)
+                Text("Updating Apollo Mixer").font(.headline)
                 Spacer()
-                Button("Закрыть") { dismiss() }
+                Button("Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
             UpdateStatusRow()

@@ -60,8 +60,8 @@ public enum JSONValue: Sendable, Equatable {
         if value.isNaN || value.isInfinite {
             return "null"
         }
-        // Double(Int64.max) округляется вверх до 2^63, и Int64(2^63) падает.
-        // Целыми печатаются только точно представимые числа (|x| <= 2^53).
+        // Double(Int64.max) rounds up to 2^63, and Int64(2^63) crashes.
+        // Only exactly representable numbers (|x| <= 2^53) are printed as integers.
         if value.rounded() == value, abs(value) <= 9_007_199_254_740_992 {
             return String(Int64(value))
         }

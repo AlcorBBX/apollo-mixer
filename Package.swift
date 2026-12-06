@@ -30,7 +30,7 @@ var targets: [Target] = [
     ),
 ]
 
-// Локальные инструменты из research/ (не в репозитории) подключаются, только если папка есть.
+// Local tools from research/ (not in the repository) are included only if the folder exists.
 let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 if FileManager.default.fileExists(atPath: packageRoot + "/research/apollo-probe") {
     products.append(.executable(name: "apollo-probe", targets: ["apollo-probe"]))

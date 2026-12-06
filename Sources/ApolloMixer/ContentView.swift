@@ -8,7 +8,7 @@ struct ContentView: View {
     @State private var showLog = false
     @State private var showUpdate = false
     @State private var showNewChain = false
-    /// Вкладка: `nil` — основной микс, иначе `OutputMix.id` (`cue1` = HP, `cue2` = LINE 3/4).
+    /// Tab: `nil` — the main mix, otherwise `OutputMix.id` (`cue1` = HP, `cue2` = LINE 3/4).
     @State private var mixTab: String?
 
     var body: some View {
@@ -21,19 +21,19 @@ struct ContentView: View {
             case .connected:
                 mixerBody
             case .idle, .connecting:
-                ProgressView("Подключение к UA Mixer Engine…")
+                ProgressView("Connecting to UA Mixer Engine…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed(let reason):
                 VStack(spacing: 12) {
-                    Text("Нет связи с UA Mixer Engine")
+                    Text("No connection to UA Mixer Engine")
                         .font(.headline)
                     Text(reason)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("Engine должен быть запущен (порт 127.0.0.1:4710). Обычно его поднимает UA Connect или UAD Console.")
+                    Text("The Engine must be running (port 127.0.0.1:4710). UA Connect or UAD Console usually starts it.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Button("Переподключиться") {
+                    Button("Reconnect") {
                         Task { await app.reconnect() }
                     }
                 }
@@ -134,7 +134,7 @@ struct StatusBar: View {
                         .background(Capsule().fill(Color.green.opacity(0.25)))
                 }
                 .buttonStyle(.plain)
-                .help("Обновить приложение из исходников")
+                .help("Update the app from source")
             }
             SessionChip()
             HostStatusChip()
@@ -145,11 +145,11 @@ struct StatusBar: View {
                 Image(systemName: "puzzlepiece.extension")
             }
             .buttonStyle(.plain)
-            .help("Плагины на компьютере")
+            .help("Plugins on this computer")
             SettingsLink {
                 Image(systemName: "gearshape")
             }
-            .help("Настройки")
+            .help("Settings")
         }
         .padding(.horizontal, 12)
         .frame(height: 34)
@@ -164,9 +164,9 @@ struct StatusBar: View {
 
     private var updateTitle: String {
         switch app.updates.phase {
-        case .building: "Сборка…"
-        case .ready: "Перезапустить"
-        default: "Есть обновление"
+        case .building: String(localized: "Building…")
+        case .ready: String(localized: "Restart")
+        default: String(localized: "Update available")
         }
     }
 
@@ -183,15 +183,15 @@ struct StatusBar: View {
     }
 }
 
-/// Общий REC/MON вставок, как кнопка INSERT EFFECTS в Console: пишет режим во все полосы.
+/// Global REC/MON for inserts, like the INSERT EFFECTS button in Console: writes the mode to all strips.
 struct InsertPrintAllToggle: View {
     @Environment(MixerState.self) private var mixer
 
     var body: some View {
         let mode = mixer.globalInsertPrint
         Menu {
-            Button("REC — печатать вставки в запись") { mixer.setAllInsertPrint(.rec) }
-            Button("MON — вставки только в мониторинге") { mixer.setAllInsertPrint(.mon) }
+            Button("REC — print inserts to the recording") { mixer.setAllInsertPrint(.rec) }
+            Button("MON — inserts in monitoring only") { mixer.setAllInsertPrint(.mon) }
         } label: {
             HStack(spacing: 4) {
                 Text("INSERTS").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.label)
@@ -203,7 +203,7 @@ struct InsertPrintAllToggle: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Печать UAD-вставок всех полос: REC — в запись, MON — только мониторинг. Сейчас: "
-              + (mode == .mixed ? "по-разному на полосах" : mode.rawValue.uppercased()))
+        .help(String(localized: "Print of UAD inserts for all strips: REC — to the recording, MON — monitoring only. Currently: ")
+              + (mode == .mixed ? String(localized: "differs between strips") : mode.rawValue.uppercased()))
     }
 }

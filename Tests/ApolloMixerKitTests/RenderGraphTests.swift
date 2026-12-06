@@ -4,8 +4,8 @@ import AudioToolbox
 import Foundation
 import Testing
 
-/// Прогоняет синус через цепочку из одного плагина так же, как аудиопоток хоста, и возвращает пики
-/// второй половины прогона: [вход, левый выход, правый выход].
+/// Runs a sine through a single-plugin chain the same way the host's audio thread does, and returns the peaks
+/// of the second half of the run: [input, left output, right output].
 @MainActor
 private func renderSine(through codes: [UInt32]) async throws -> [Float]? {
     let description = AudioComponentDescription(componentType: codes[0], componentSubType: codes[1], componentManufacturer: codes[2], componentFlags: 0, componentFlagsMask: 0)
@@ -59,16 +59,16 @@ private func renderSine(through codes: [UInt32]) async throws -> [Float]? {
 }
 
 @MainActor @Test func appleEffectPassesSignalThroughChain() async throws {
-    // AUDelay с настройками по умолчанию: сухой + эхо, сигнал на выходе есть и не клипует.
+    // AUDelay with default settings: dry + echo, there is a signal on the output and it doesn't clip.
     let peaks = try #require(try await renderSine(through: [0x6175_6678, 0x6465_6C79, 0x6170_706C]))
     #expect(peaks[1] > 0.01 && peaks[1] < 0.5)
     #expect(peaks[2] > 0.01 && peaks[2] < 0.5)
 }
 
-/// Auto-Tune (AUv2 на JUCE) через мост v3 не тянул вход: на выходе была тишина в стерео и 0 dBFS в моно.
-/// Тест идёт, только если плагин установлен.
+/// Auto-Tune (an AUv2 on JUCE) didn't pull its input through the v3 bridge: the output was silence in stereo and 0 dBFS in mono.
+/// The test runs only if the plugin is installed.
 @MainActor @Test func autoTunePullsInputThroughChain() async throws {
     guard let peaks = try await renderSine(through: [1_635_083_896, 1_096_048_995, 1_097_757_810]) else { return }
-    #expect(peaks[1] > 0.02 && peaks[1] < 0.5, "левый выход \(peaks[1])")
-    #expect(peaks[2] > 0.02 && peaks[2] < 0.5, "правый выход \(peaks[2])")
+    #expect(peaks[1] > 0.02 && peaks[1] < 0.5, "left output \(peaks[1])")
+    #expect(peaks[2] > 0.02 && peaks[2] < 0.5, "right output \(peaks[2])")
 }

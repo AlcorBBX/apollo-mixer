@@ -1,7 +1,7 @@
 import ApolloMixerKit
 import SwiftUI
 
-/// Полоса входа `/devices/0/inputs/N`.
+/// Input strip `/devices/0/inputs/N`.
 struct InputStrip: View {
     @Environment(MixerState.self) private var mixer
     @Environment(AppModel.self) private var app
@@ -50,11 +50,11 @@ struct InputStrip: View {
         .frame(width: 104)
         .stripChrome(base)
         .agentTouch(base + "/")
-        .alert("Включить фантомное питание 48V?", isPresented: $confirmPhantom) {
-            Button("Включить", role: .destructive) { mixer.set(preamp + "/48V", .bool(true)) }
-            Button("Отмена", role: .cancel) {}
+        .alert("Enable 48V phantom power?", isPresented: $confirmPhantom) {
+            Button("Enable", role: .destructive) { mixer.set(preamp + "/48V", .bool(true)) }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Ленточные и некоторые динамические микрофоны можно повредить. Перед включением уберите громкость мониторов.")
+            Text("Ribbon and some dynamic microphones can be damaged. Turn down the monitor volume before enabling.")
         }
     }
 
@@ -80,12 +80,12 @@ struct InputStrip: View {
                 .onTapGesture {
                     if unison.isEmpty { pickingUnison = true } else { openWindow(id: "plugin", value: preamp + "/effects/0") }
                 }
-                .help(unison.isEmpty ? "Слот Unison пуст — клик, чтобы выбрать преамп" : "\(unison) — клик, чтобы открыть")
+                .help(unison.isEmpty ? String(localized: "Unison slot is empty — click to choose a preamp") : String(localized: "\(unison) — click to open"))
                 .contextMenu {
                     if !unison.isEmpty {
-                        Button("Открыть") { openWindow(id: "plugin", value: preamp + "/effects/0") }
-                        Button("Заменить…") { pickingUnison = true }
-                        Button("Убрать Unison", role: .destructive) { app.setPlugin(nil, at: preamp + "/effects/0") }
+                        Button("Open") { openWindow(id: "plugin", value: preamp + "/effects/0") }
+                        Button("Replace…") { pickingUnison = true }
+                        Button("Remove Unison", role: .destructive) { app.setPlugin(nil, at: preamp + "/effects/0") }
                     }
                 }
                 .popover(isPresented: $pickingUnison, arrowEdge: .trailing) {
@@ -99,7 +99,7 @@ struct InputStrip: View {
                  resetValue: mixer.info(preamp + "/GainTapered")?.defaultValue?.doubleValue) { v in
                 mixer.set(preamp + "/GainTapered", .number(v), continuous: true)
             }
-            .help("Gain. Двойной клик или ⌥-клик — по умолчанию")
+            .help("Gain. Double-click or ⌥-click — default")
             EditableValue(text: gainText) { db in
                 mixer.set(preamp + "/Gain", .number(mixer.clamped(preamp + "/Gain", db).rounded()), continuous: true)
             }
@@ -114,7 +114,7 @@ struct InputStrip: View {
                         .foregroundStyle(hiZ ? Color.black : Theme.label)
                         .frame(maxWidth: .infinity, minHeight: 20)
                         .background(RoundedRectangle(cornerRadius: 4).fill(hiZ ? Theme.accent : Theme.well))
-                        .help("Hi-Z включается сам, когда в передний разъём вставлен штекер")
+                        .help("Hi-Z switches on by itself when a plug is inserted in the front jack")
                 }
             }
             HStack(spacing: 4) {
@@ -146,15 +146,15 @@ struct InputStrip: View {
         Text(samples > 0 ? "\(samples) smp" : " ")
             .font(.system(size: 9).monospacedDigit())
             .foregroundStyle(Theme.label)
-            .help("Задержка канала в сэмплах: инсерты плюс Input Delay Compensation")
+            .help("Channel delay in samples: inserts plus Input Delay Compensation")
     }
 }
 
-/// Слоты инсертов 0…3. Точка — питание, имя — выбор плагина, правый клик — меню.
+/// Insert slots 0…3. The dot is power, the name picks a plugin, right-click opens a menu.
 struct InsertList: View {
     let base: String
     var slots = 4
-    /// Индекс входа для переключателя REC/MON. У AUX его нет.
+    /// Input index for the REC/MON switch. AUX has none.
     var printIndex: Int?
 
     var body: some View {
@@ -170,7 +170,7 @@ struct InsertList: View {
     }
 }
 
-/// REC/MON вставок полосы: печатать плагины в запись или только в мониторинг.
+/// REC/MON of the strip's inserts: print plugins to the recording or to monitoring only.
 struct InsertPrintToggle: View {
     @Environment(MixerState.self) private var mixer
     let index: Int
@@ -186,8 +186,8 @@ struct InsertPrintToggle: View {
                 .background(RoundedRectangle(cornerRadius: 3).fill(rec ? Theme.danger : Theme.well))
                 .contentShape(Rectangle())
                 .onTapGesture { mixer.setInsertPrint(index, rec ? .mon : .rec) }
-                .help(rec ? "REC: вставки печатаются в запись. Клик — только мониторинг (MON)"
-                          : "MON: вставки только в мониторинге, в запись идёт сухой сигнал. Клик — печатать (REC)")
+                .help(rec ? String(localized: "REC: inserts are printed to the recording. Click — monitoring only (MON)")
+                          : String(localized: "MON: inserts in monitoring only, the dry signal goes to the recording. Click — print (REC)"))
         }
     }
 }
@@ -213,7 +213,7 @@ struct InsertSlotRow: View {
                     guard !name.isEmpty else { return }
                     mixer.set(path + "/Power", .bool(!power))
                 }
-                .help(name.isEmpty ? "" : (power ? "Выключить" : "Включить"))
+                .help(name.isEmpty ? "" : (power ? String(localized: "Turn off") : String(localized: "Turn on")))
             Text(name.isEmpty ? "+" : name)
                 .font(.system(size: 9))
                 .foregroundStyle(name.isEmpty ? Theme.label.opacity(0.5) : (power ? Theme.text : Theme.label))
@@ -227,15 +227,15 @@ struct InsertSlotRow: View {
         .padding(.horizontal, 1)
         .frame(height: 16)
         .background(RoundedRectangle(cornerRadius: 3).fill(Theme.well))
-        .help(name.isEmpty ? "Пустой слот — клик, чтобы поставить плагин" : "\(name) — клик, чтобы открыть")
+        .help(name.isEmpty ? String(localized: "Empty slot — click to put in a plugin") : String(localized: "\(name) — click to open"))
         .contextMenu {
             if !name.isEmpty {
-                Button("Открыть \(name)") { openWindow(id: "plugin", value: path) }
-                Button(power ? "Выключить" : "Включить") { mixer.set(path + "/Power", .bool(!power)) }
-                Button("Заменить…") { picking = true }
-                Button("Убрать", role: .destructive) { app.setPlugin(nil, at: path) }
+                Button("Open \(name)") { openWindow(id: "plugin", value: path) }
+                Button(power ? String(localized: "Turn off") : String(localized: "Turn on")) { mixer.set(path + "/Power", .bool(!power)) }
+                Button("Replace…") { picking = true }
+                Button("Remove", role: .destructive) { app.setPlugin(nil, at: path) }
             } else {
-                Button("Поставить плагин…") { picking = true }
+                Button("Put in a plugin…") { picking = true }
             }
         }
         .popover(isPresented: $picking, arrowEdge: .trailing) {
@@ -247,7 +247,7 @@ struct InsertSlotRow: View {
     }
 }
 
-/// Фейдер `FaderLevelTapered` с подписью `FaderLevel` в dB и метрами.
+/// `FaderLevelTapered` fader with the `FaderLevel` label in dB and meters.
 struct FaderWithMeters: View {
     @Environment(MixerState.self) private var mixer
     let base: String
@@ -261,7 +261,7 @@ struct FaderWithMeters: View {
                     mixer.set(base + "/\(levelName)Tapered", .number(v), continuous: true)
                 }
                 .frame(width: 34)
-                .help("Двойной клик или ⌥-клик — 0 dB")
+                .help("Double-click or ⌥-click — 0 dB")
                 HStack(spacing: 2) {
                     ForEach(meterPaths, id: \.self) { MeterBar(meterPath: $0) }
                 }
@@ -275,7 +275,7 @@ struct FaderWithMeters: View {
     }
 }
 
-/// Возврат AUX `/devices/0/auxs/N`.
+/// AUX return `/devices/0/auxs/N`.
 struct AuxStrip: View {
     @Environment(MixerState.self) private var mixer
     let index: Int
@@ -308,7 +308,7 @@ struct AuxStrip: View {
     }
 }
 
-/// Полоса встроенного talkback-микрофона: TALK, уровень и посылы (куда идёт talkback).
+/// Strip of the built-in talkback microphone: TALK, level and sends (where talkback goes).
 struct TalkbackStrip: View {
     @Environment(MixerState.self) private var mixer
     let index: Int
@@ -320,7 +320,7 @@ struct TalkbackStrip: View {
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(Theme.text)
             TalkButton()
-            SectionLabel(text: "ПОСЫЛЫ")
+            SectionLabel(text: String(localized: "SENDS"))
             ForEach(mixer.talkbackSends(), id: \.index) { send in
                 let path = base + "/sends/\(send.index)"
                 VStack(spacing: 1) {
@@ -332,13 +332,13 @@ struct TalkbackStrip: View {
                         .foregroundStyle(Theme.label)
                         .lineLimit(1)
                 }
-                .help("Посыл talkback в \(send.name)")
+                .help("Talkback send to \(send.name)")
             }
             ChipToggle(title: "M", isOn: mixer.bool(base + "/Mute"), tint: Theme.danger) {
                 mixer.set(base + "/Mute", .bool(!mixer.bool(base + "/Mute")))
             }
             FaderWithMeters(base: base, meterPaths: [])
-                .help("Уровень talkback")
+                .help("Talkback level")
         }
         .padding(8)
         .frame(width: 104)
@@ -347,10 +347,10 @@ struct TalkbackStrip: View {
     }
 }
 
-/// Кнопка TALK: короткий клик — защёлка, удержание — пока держишь.
+/// TALK button: short click — latch, hold — only while held.
 struct TalkButton: View {
     @Environment(MixerState.self) private var mixer
-    /// Порог удержания: дольше — кнопка работает как «нажми и говори».
+    /// Hold threshold: longer than this and the button works as "push to talk".
     static let holdThreshold: TimeInterval = 0.4
     @State private var pressStart: Date?
     @State private var wasOnAtPress = false
@@ -378,11 +378,11 @@ struct TalkButton: View {
                         if wasOnAtPress || held >= Self.holdThreshold { mixer.setTalkback(false) }
                     }
             )
-            .help("Клик — включить и оставить, ещё клик — выключить. Удержание — talkback, пока держишь. Мониторы на это время приглушаются (DIM).")
+            .help("Click — turn on and keep on, click again — turn off. Hold — talkback while held. The monitors are dimmed (DIM) in the meantime.")
     }
 }
 
-/// Мониторная секция `/devices/0/outputs/4` и выход наушников `outputs/0`.
+/// Monitor section `/devices/0/outputs/4` and the headphone output `outputs/0`.
 struct MonitorSection: View {
     @Environment(MixerState.self) private var mixer
     private let base = "/devices/0/outputs/4"
@@ -405,7 +405,7 @@ struct MonitorSection: View {
             }
             EditableValue(text: formatDB(mixer.double(base + "/CRMonitorLevel")) + " dB",
                           font: .system(size: 12, weight: .semibold).monospacedDigit()) { db in
-                // Ввод с клавиатуры не поднимает мониторы резко: не выше текущего + 10 dB.
+                // Keyboard input doesn't raise the monitors abruptly: no higher than the current level + 10 dB.
                 let current = mixer.double(base + "/CRMonitorLevel") ?? -96
                 let value = min(mixer.clamped(base + "/CRMonitorLevel", db), max(current + 10, -30))
                 mixer.set(base + "/CRMonitorLevel", .number(value.rounded(toPlaces: 1)), continuous: true)
@@ -435,12 +435,12 @@ struct MonitorSection: View {
                         }
                     }
                 }
-                .help("Наушники слушают основной микс (MIX) или свой микс (CUE, вкладка \(hp.name))")
+                .help("Headphones listen to the main mix (MIX) or to their own mix (CUE, tab \(hp.name))")
             }
             ChipToggle(title: "HP MONO", isOn: mixer.bool("/devices/0/outputs/0/MixToMono")) {
                 mixer.set("/devices/0/outputs/0/MixToMono", .bool(!mixer.bool("/devices/0/outputs/0/MixToMono")))
             }
-            Text("Громкость — ручкой на приборе")
+            Text("Volume — with the knob on the device")
                 .font(.system(size: 9))
                 .foregroundStyle(Theme.label)
                 .multilineTextAlignment(.center)
@@ -453,7 +453,7 @@ struct MonitorSection: View {
 }
 
 extension MixerState {
-    /// Значение в пределах `min`…`max` свойства из Engine.
+    /// Value within the `min`…`max` of the Engine property.
     func clamped(_ path: String, _ value: Double) -> Double {
         let info = info(path)
         return min(info?.max ?? .infinity, max(info?.min ?? -.infinity, value))
@@ -467,7 +467,7 @@ extension Double {
     }
 }
 
-// MARK: - Имя, цвет, выбор полосы
+// MARK: - Name, color, strip selection
 
 extension Theme {
     static func color(_ color: StripColor) -> Color {
@@ -484,9 +484,9 @@ extension Theme {
     }
 }
 
-/// Шапка полосы: цветная планка и имя. Клик — выбрать полосу, двойной клик — переименовать,
-/// правый клик — имя, цвет, скрытие. Имя пишется в Engine (его же показывает Console),
-/// цвет хранится локально.
+/// Strip header: a colored bar and the name. Click selects the strip, double-click renames,
+/// right-click gives name, color, hiding. The name is written to the Engine (Console shows the same),
+/// the color is stored locally.
 struct StripHeader: View {
     @Environment(AppModel.self) private var app
     let base: String
@@ -532,7 +532,7 @@ struct StripHeader: View {
                         app.renamingStrip = base
                     }
                     .onTapGesture { app.selectedStrip = base }
-                    .help("\(name) — клик: выбрать, двойной клик: переименовать")
+                    .help("\(name) — click: select, double-click: rename")
             }
         }
         .contextMenu { StripMenu(base: base, namePath: namePath, fallback: fallback) }
@@ -552,14 +552,14 @@ struct StripHeader: View {
     }
 }
 
-/// Меню полосы: в контекстном меню шапки.
+/// Strip menu: in the context menu of the header.
 struct StripMenu: View {
     @Environment(AppModel.self) private var app
     let base: String
     let namePath: String
     let fallback: String
 
-    /// «/devices/0/inputs/3» → 3: пресеты полосы есть только у входов.
+    /// "/devices/0/inputs/3" → 3: strip presets exist only for inputs.
     static func inputIndex(_ base: String) -> Int? {
         let parts = base.split(separator: "/")
         guard parts.count == 4, parts[2] == "inputs" else { return nil }
@@ -569,19 +569,19 @@ struct StripMenu: View {
     var body: some View {
         let mixer = app.mixer
         let current = mixer.looks.color(of: base)
-        Button("Переименовать…") {
+        Button("Rename…") {
             app.selectedStrip = base
             app.renamingStrip = base
         }
         if let factory = Self.factoryName(mixer, namePath: namePath, fallback: fallback), factory != mixer.string(namePath) {
-            Button("Вернуть имя «\(factory)»") { Self.rename(mixer, base: base, namePath: namePath, fallback: fallback, to: "") }
+            Button("Restore name “\(factory)”") { Self.rename(mixer, base: base, namePath: namePath, fallback: fallback, to: "") }
         }
         if let index = Self.inputIndex(base) {
             Divider()
             StripPresetMenu(index: index)
             Divider()
         }
-        Menu("Цвет") {
+        Menu("Color") {
             ForEach(StripColor.allCases, id: \.self) { color in
                 Toggle(color.title, isOn: Binding(
                     get: { current == color },
@@ -589,20 +589,20 @@ struct StripMenu: View {
                 ))
             }
             Divider()
-            Button("Без цвета") { mixer.looks.setColor(nil, of: base) }
+            Button("No color") { mixer.looks.setColor(nil, of: base) }
                 .disabled(current == nil)
         }
         if mixer.has(base + "/ChannelHidden") {
             Divider()
             let hidden = mixer.bool(base + "/ChannelHidden")
-            Button(hidden ? "Показать полосу" : "Скрыть полосу") {
+            Button(hidden ? String(localized: "Show strip") : String(localized: "Hide strip")) {
                 mixer.set(base + "/ChannelHidden", .bool(!hidden))
                 if !hidden, app.selectedStrip == base, !app.showHiddenStrips { app.selectedStrip = nil }
             }
         }
     }
 
-    /// Заводское имя: `default` из Engine, а если его нет — имя по номеру.
+    /// Factory name: `default` from the Engine, or, if absent, a name by number.
     static func factoryName(_ mixer: MixerState, namePath: String, fallback: String) -> String? {
         mixer.info(namePath)?.defaultValue?.stringValue ?? fallback
     }
@@ -615,7 +615,7 @@ struct StripMenu: View {
     }
 }
 
-/// Фон полосы: оттенок цвета, рамка выбранной, полупрозрачность скрытой. Клик по пустому месту — выбрать.
+/// Strip background: color tint, selected-strip border, translucency of a hidden one. A click on an empty area selects.
 struct StripChrome: ViewModifier {
     @Environment(AppModel.self) private var app
     let base: String

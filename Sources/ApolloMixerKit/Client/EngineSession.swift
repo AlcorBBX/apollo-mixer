@@ -1,15 +1,15 @@
 import Foundation
 
-/// Соединение с UA Mixer Engine для приложения: чтение, запись и поток событий.
+/// Connection to the UA Mixer Engine for the app: reading, writing and the event stream.
 ///
-/// В отличие от `MixerClient` (простой клиент запрос-ответ), сессия не копит входящие кадры в очередь.
-/// Каждое входящее сообщение (и каждый элемент `multi`) уходит всем слушателям `events()`.
-/// `get` ждёт ответ по пути, не мешая потоку событий.
+/// Unlike `MixerClient` (a simple request-response client), the session doesn't queue incoming frames.
+/// Every incoming message (and every `multi` element) goes to all `events()` listeners.
+/// `get` waits for a reply by path without blocking the event stream.
 ///
-/// Грамматика записи:
-/// - `set <path>/value?func_id=N <json>` для переключателей;
-/// - `set <path>/value?context_type=main&func_id=N <json>` для непрерывных ручек;
-/// - параметр плагина: `post /SetTouch {path,value:true}`, `set .../NormalizedValue/value x`, `post /SetTouch {…false}`.
+/// Write grammar:
+/// - `set <path>/value?func_id=N <json>` for switches;
+/// - `set <path>/value?context_type=main&func_id=N <json>` for continuous knobs;
+/// - plugin parameter: `post /SetTouch {path,value:true}`, `set .../NormalizedValue/value x`, `post /SetTouch {…false}`.
 public actor EngineSession {
     public let host: String
     public let port: UInt16
@@ -28,7 +28,7 @@ public actor EngineSession {
         self.responseTimeout = responseTimeout
     }
 
-    // MARK: - Соединение
+    // MARK: - Connection
 
     public func connect() async throws {
         guard connection == nil else { return }
@@ -57,7 +57,7 @@ public actor EngineSession {
         closed(MixerClientError.disconnected)
     }
 
-    /// Поток событий. Каждый вызов — отдельный слушатель.
+    /// Event stream. Every call is a separate listener.
     public func events() -> AsyncStream<SessionEvent> {
         let (stream, continuation) = AsyncStream<SessionEvent>.makeStream(bufferingPolicy: .bufferingNewest(4096))
         let id = UUID()
@@ -71,9 +71,9 @@ public actor EngineSession {
         return stream
     }
 
-    // MARK: - Глаголы
+    // MARK: - Verbs
 
-    /// `get` и ожидание ответа с тем же путём (отдельный объект или элемент `multi`).
+    /// `get` and waiting for a reply with the same path (a standalone object or a `multi` element).
     public func get(_ path: String, query: [String: String] = [:]) async throws -> EngineMessage {
         let id = UUID()
         let timeout = responseTimeout
@@ -100,8 +100,8 @@ public actor EngineSession {
         try await send(MixerCommand(verb: .unsubscribe, path: path, query: recursive ? ["recursive": "1"] : [:]))
     }
 
-    /// Запись свойства. `propertyPath` — путь без `/value`, например `/devices/0/inputs/0/preamps/0/Pad`.
-    /// `continuous` добавляет `context_type=main`, как Console у ручек и фейдеров.
+    /// Writing a property. `propertyPath` is the path without `/value`, e.g. `/devices/0/inputs/0/preamps/0/Pad`.
+    /// `continuous` adds `context_type=main`, as Console does for knobs and faders.
     public func set(_ propertyPath: String, _ value: JSONValue, continuous: Bool = false) async throws {
         var query = ["func_id": String(takeFuncID())]
         if continuous {
@@ -114,14 +114,14 @@ public actor EngineSession {
         try await send(MixerCommand(verb: .post, path: path, query: ["func_id": String(takeFuncID())], value: body.rendered()))
     }
 
-    /// Параметр плагина: `parameterPath` вида `/devices/0/inputs/1/effects/2/parameters/27`.
+    /// Plugin parameter: `parameterPath` like `/devices/0/inputs/1/effects/2/parameters/27`.
     public func setPluginParameter(_ parameterPath: String, normalized: Double) async throws {
         try await touch(parameterPath, true)
         try await setParameterValue(parameterPath, normalized: normalized)
         try await touch(parameterPath, false)
     }
 
-    /// Значение параметра без SetTouch: для перетаскивания, где касание открывается один раз в начале жеста.
+    /// Parameter value without SetTouch: for dragging, where the touch is opened once at the start of the gesture.
     public func setParameterValue(_ parameterPath: String, normalized: Double) async throws {
         try await send(MixerCommand(verb: .set, path: parameterPath + "/NormalizedValue/value", value: JSONValue.number(normalized).rendered()))
     }
@@ -130,7 +130,7 @@ public actor EngineSession {
         try await post("/SetTouch", body: .object(["path": .string(parameterPath), "value": .bool(touching)]))
     }
 
-    // MARK: - Внутреннее
+    // MARK: - Internals
 
     public static func valuePath(_ propertyPath: String) -> String {
         propertyPath.hasSuffix("/value") ? propertyPath : propertyPath + "/value"

@@ -2,12 +2,12 @@ import AudioToolbox
 import AVFoundation
 import Foundation
 
-/// Всё, что аудиопоток трогает за один цикл. Строится на главном потоке целиком, потом подменяется
-/// одним указателем. В аудиопотоке нет выделений памяти, замков и Objective-C кроме renderBlock плагинов.
+/// Everything the audio thread touches in one cycle. Built entirely on the main thread, then swapped in
+/// with a single pointer. The audio thread has no allocations, locks or Objective-C other than the plugins' renderBlock.
 final class RenderGraph: @unchecked Sendable {
     static let maxFrames = 4096
 
-    /// Буфер на два канала, выделенный один раз.
+    /// Buffer for two channels, allocated once.
     final class StereoBuffer: @unchecked Sendable {
         let left = UnsafeMutablePointer<Float>.allocate(capacity: RenderGraph.maxFrames)
         let right = UnsafeMutablePointer<Float>.allocate(capacity: RenderGraph.maxFrames)
@@ -21,23 +21,23 @@ final class RenderGraph: @unchecked Sendable {
         }
     }
 
-    /// Один плагин в цепочке.
+    /// A single plugin in a chain.
     ///
-    /// Рендер идёт через v2 API (`AudioUnitRender` + колбэк входа на самом юните), а не через
-    /// `AUAudioUnit.renderBlock`: мост v3 для части AUv2-плагинов (Antares Auto-Tune и другие на JUCE)
-    /// не вызывает pull-блок входа, и плагин обрабатывает мусор — тишина или упор в 0 dBFS.
+    /// Rendering goes through the v2 API (`AudioUnitRender` + an input callback on the unit itself), not through
+    /// `AUAudioUnit.renderBlock`: the v3 bridge for some AUv2 plugins (Antares Auto-Tune and other JUCE ones)
+    /// doesn't call the input pull block, and the plugin processes garbage — silence or pinning at 0 dBFS.
     final class Stage: @unchecked Sendable {
         let unit: AudioUnit
         let inputChannels: Int
         let outputChannels: Int
-        /// Откуда плагин тянет вход: указатели выставляются перед вызовом render.
+        /// Where the plugin pulls its input from: the pointers are set before render is called.
         let source: UnsafeMutablePointer<UnsafeMutablePointer<Float>?>
         let output: UnsafeMutableAudioBufferListPointer
         let scratch = StereoBuffer()
-        /// Буферы входа, если плагин просит их у нас (mData == nil): по одному на канал, чтобы
-        /// обработка «на месте» не портила соседний канал.
+        /// Input buffers, if the plugin asks us for them (mData == nil): one per channel, so that
+        /// in-place processing doesn't corrupt the neighboring channel.
         let inputScratch = StereoBuffer()
-        /// Байпас меняется из UI без пересборки графа.
+        /// Bypass changes from the UI without rebuilding the graph.
         let bypass: UnsafeMutablePointer<Bool>
 
         init(unit: AudioUnit, hasInput: Bool, inputChannels: Int, outputChannels: Int, bypass: UnsafeMutablePointer<Bool>) {
@@ -50,8 +50,8 @@ final class RenderGraph: @unchecked Sendable {
             self.source = source
             output = AudioBufferList.allocate(maximumBuffers: outputChannels)
             guard hasInput else { return }
-            // Колбэк держит юнит, а не граф: при пересборке новый Stage просто переставляет его на себя.
-            // Старый граф, если успеет сыграть ещё цикл, потянет вход из буферов нового — они живы.
+            // The callback is held by the unit, not the graph: on a rebuild the new Stage just re-points it at itself.
+            // If the old graph manages to play one more cycle, it will pull input from the new one's buffers — they're alive.
             var callback = AURenderCallbackStruct(inputProc: { refCon, _, _, _, frames, ioData in
                 guard let ioData else { return noErr }
                 Unmanaged<Stage>.fromOpaque(refCon).takeUnretainedValue().provideInput(frames: Int(frames), ioData)
@@ -82,21 +82,21 @@ final class RenderGraph: @unchecked Sendable {
             }
         }
 
-        /// Один вызов плагина: вход берётся из `source`, выход — в `output`.
+        /// A single plugin call: the input is taken from `source`, the output goes to `output`.
         func render(_ timestamp: UnsafePointer<AudioTimeStamp>, frames: Int) -> OSStatus {
             var flags = AudioUnitRenderActionFlags()
             return AudioUnitRender(unit, &flags, timestamp, 0, UInt32(frames), output.unsafeMutablePointer)
         }
     }
 
-    /// Цепочка: каналы устройства на входе → плагины → каналы устройства на выходе.
+    /// Chain: device input channels → plugins → device output channels.
     final class Chain: @unchecked Sendable {
         let inputs: [Int]
         let outputs: [Int]
         let stages: [Stage]
         let work = StereoBuffer()
         let gain: Float
-        /// Пики для UI: [вход, выход], пишет аудиопоток, читает таймер.
+        /// Peaks for the UI: [input, output], written by the audio thread, read by a timer.
         let peaks = UnsafeMutablePointer<Float>.allocate(capacity: 2)
 
         init(inputs: [Int], outputs: [Int], stages: [Stage], gain: Float) {
@@ -116,13 +116,13 @@ final class RenderGraph: @unchecked Sendable {
         self.chains = chains
     }
 
-    /// Один цикл. `input` — все каналы входа устройства, `output` — все каналы выхода (уже обнулены).
+    /// One cycle. `input` is all device input channels, `output` is all device output channels (already zeroed).
     func process(input: UnsafeMutableAudioBufferListPointer, inputValid: Bool, output: UnsafeMutableAudioBufferListPointer, frames: Int, timestamp: UnsafePointer<AudioTimeStamp>) {
         let bytes = frames * MemoryLayout<Float>.size
         for chain in chains {
             let left = chain.work.left
             let right = chain.work.right
-            // Вход: моно дублируется в оба канала.
+            // Input: mono is duplicated into both channels.
             if inputValid, let first = chain.inputs.first, first < input.count, let data = input[first].mData {
                 left.update(from: data.assumingMemoryBound(to: Float.self), count: frames)
                 if chain.inputs.count > 1, chain.inputs[1] < input.count, let second = input[chain.inputs[1]].mData {
@@ -145,7 +145,7 @@ final class RenderGraph: @unchecked Sendable {
                     stage.output[index].mData = UnsafeMutableRawPointer(index == 0 ? stage.scratch.left : stage.scratch.right)
                 }
                 let status = stage.render(timestamp, frames: frames)
-                guard status == noErr else { continue } // плагин не отработал — сигнал идёт мимо него
+                guard status == noErr else { continue } // the plugin didn't process — the signal bypasses it
                 if let out = stage.output[0].mData {
                     left.update(from: out.assumingMemoryBound(to: Float.self), count: frames)
                 }
@@ -180,22 +180,22 @@ final class RenderGraph: @unchecked Sendable {
     }
 }
 
-/// Ввод-вывод через AUHAL на одно устройство: колбэк входа забирает все каналы,
-/// колбэк выхода прогоняет граф и пишет только в каналы цепочек (остальные — тишина,
-/// HAL смешивает нас с другими программами).
+/// I/O through AUHAL for a single device: the input callback collects all channels,
+/// the output callback runs the graph and writes only to the chains' channels (the rest is silence,
+/// the HAL mixes us with other programs).
 final class HALIO: @unchecked Sendable {
     private var unit: AudioUnit?
     let device: AudioDeviceInfo
     private let inputList: UnsafeMutableAudioBufferListPointer
     private let inputStorage: [UnsafeMutablePointer<Float>]
     private var inputValid = false
-    /// Текущий граф: аудиопоток читает указатель, главный поток подменяет.
+    /// Current graph: the audio thread reads the pointer, the main thread swaps it.
     nonisolated(unsafe) private var graphPointer: UnsafeMutableRawPointer?
-    /// Старые графы держатся, пока аудиопоток мог ещё их читать.
+    /// Old graphs are kept while the audio thread might still read them.
     private var retired: [(RenderGraph, Date)] = []
     private var current: RenderGraph?
 
-    /// Нагрузка: доля времени цикла, ушедшая на обработку (0…1). Пишет аудиопоток.
+    /// Load: the share of the cycle time spent on processing (0…1). Written by the audio thread.
     nonisolated(unsafe) var load: Double = 0
     nonisolated(unsafe) var overloads = 0
     nonisolated(unsafe) var lastFrames = 0
@@ -222,29 +222,29 @@ final class HALIO: @unchecked Sendable {
         current = graph
         let pointer = graph.map { Unmanaged.passUnretained($0).toOpaque() }
         graphPointer = pointer
-        // Через 2 секунды старый граф точно никто не читает.
+        // After 2 seconds nobody is certain to be reading the old graph.
         retired.removeAll { Date().timeIntervalSince($0.1) > 2 }
     }
 
     func start(bufferFrames: Int) throws {
         var description = AudioComponentDescription(componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_HALOutput, componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
-        guard let component = AudioComponentFindNext(nil, &description) else { throw HostError("Нет AUHAL") }
+        guard let component = AudioComponentFindNext(nil, &description) else { throw HostError("No AUHAL") }
         var unit: AudioUnit?
         try check(AudioComponentInstanceNew(component, &unit), "AUHAL")
-        guard let unit else { throw HostError("AUHAL не создан") }
+        guard let unit else { throw HostError("AUHAL was not created") }
         self.unit = unit
 
         var one: UInt32 = 1
-        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, 4), "вход")
-        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &one, 4), "выход")
+        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, 4), "input")
+        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &one, 4), "output")
         var deviceID = device.id
-        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &deviceID, UInt32(MemoryLayout<AudioObjectID>.size)), "устройство")
+        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &deviceID, UInt32(MemoryLayout<AudioObjectID>.size)), "device")
         AudioDevices.setBufferFrames(device.id, bufferFrames)
 
         var inputFormat = Self.format(rate: device.sampleRate, channels: device.inputChannels.count)
-        try check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &inputFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)), "формат входа")
+        try check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &inputFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)), "input format")
         var outputFormat = Self.format(rate: device.sampleRate, channels: device.outputChannels.count)
-        try check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &outputFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)), "формат выхода")
+        try check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &outputFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)), "output format")
         var maxFrames = UInt32(RenderGraph.maxFrames)
         AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, 4)
 
@@ -252,14 +252,14 @@ final class HALIO: @unchecked Sendable {
         var inputCallback = AURenderCallbackStruct(inputProc: { refCon, flags, timestamp, bus, frames, _ in
             Unmanaged<HALIO>.fromOpaque(refCon).takeUnretainedValue().captureInput(flags, timestamp, bus, frames)
         }, inputProcRefCon: context)
-        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, &inputCallback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)), "колбэк входа")
+        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, &inputCallback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)), "input callback")
         var renderCallback = AURenderCallbackStruct(inputProc: { refCon, _, timestamp, _, frames, ioData in
             Unmanaged<HALIO>.fromOpaque(refCon).takeUnretainedValue().renderOutput(timestamp, frames, ioData)
         }, inputProcRefCon: context)
-        try check(AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &renderCallback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)), "колбэк выхода")
+        try check(AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &renderCallback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)), "output callback")
 
-        try check(AudioUnitInitialize(unit), "инициализация")
-        try check(AudioOutputUnitStart(unit), "запуск")
+        try check(AudioUnitInitialize(unit), "initialization")
+        try check(AudioOutputUnitStart(unit), "start")
     }
 
     func stop() {
@@ -270,7 +270,7 @@ final class HALIO: @unchecked Sendable {
         self.unit = nil
     }
 
-    // MARK: - Аудиопоток
+    // MARK: - Audio thread
 
     private func captureInput(_ flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>, _ timestamp: UnsafePointer<AudioTimeStamp>, _ bus: UInt32, _ frames: UInt32) -> OSStatus {
         guard let unit, Int(frames) <= RenderGraph.maxFrames else { return noErr }
@@ -298,7 +298,7 @@ final class HALIO: @unchecked Sendable {
         graph.process(input: inputList, inputValid: inputValid, output: output, frames: count, timestamp: timestamp)
         inputValid = false
 
-        // Нагрузка цикла: время обработки / длительность буфера.
+        // Cycle load: processing time / buffer duration.
         let elapsed = Double(mach_absolute_time() - start) * Self.ticksToSeconds
         let budget = Double(count) / max(device.sampleRate, 1)
         let ratio = elapsed / budget

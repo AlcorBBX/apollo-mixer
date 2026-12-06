@@ -1,0 +1,423 @@
+/* AgentViews */
+"You are in control. The AI can only look." = "Управление у вас. ИИ может только смотреть.";
+"Log" = "Журнал";
+"Give back to AI" = "Вернуть ИИ";
+"AI" = "ИИ";
+"%@ is controlling the mixer" = "%@ управляет микшером";
+"Take back control" = "Забрать управление";
+"AI off" = "ИИ выкл";
+"AI error" = "ИИ ошибка";
+"AI paused" = "ИИ пауза";
+"AI online" = "ИИ на связи";
+"AI ready" = "ИИ готов";
+"MCP server at 127.0.0.1:%@. Click for the AI action log." = "MCP-сервер на 127.0.0.1:%@. Клик — журнал действий ИИ.";
+"MCP server is off (Settings → AI)" = "MCP-сервер выключен (Настройки → ИИ)";
+"AI actions" = "Действия ИИ";
+"AI is off" = "ИИ выключен";
+"Clear" = "Очистить";
+"Done" = "Готово";
+"The AI hasn't changed anything yet." = "ИИ пока ничего не менял.";
+"To connect: Settings → AI." = "Подключение: Настройки → ИИ.";
+"%@ is asking for permission" = "%@ просит разрешения";
+"With no answer within a minute, the request is declined." = "Без ответа через минуту запрос отклонится.";
+"Decline" = "Отклонить";
+"Allow" = "Разрешить";
+
+/* AppModel */
+"Port %@ is busy or unavailable: %@" = "Порт %@ занят или недоступен: %@";
+
+/* HostPluginWindows */
+" (parameters)" = " (параметры)";
+
+/* AppSettingsViews */
+"Allow the AI to control the mixer" = "Разрешить ИИ управлять микшером";
+"Server" = "Сервер";
+"running · 127.0.0.1:%@" = "работает · 127.0.0.1:%@";
+"off" = "выключен";
+"Port" = "Порт";
+"Apply" = "Применить";
+"Access" = "Доступ";
+"MCP server" = "MCP-сервер";
+"The server listens on this computer only. The AI performs 48V, sample-rate/clock changes and sudden monitor volume jumps only after your “Allow”." = "Сервер слушает только этот компьютер. 48V, смена частоты/клока и резкий подъём громкости мониторов ИИ делает только после вашего «Разрешить».";
+"Add this to the mcpServers section of ~/Library/Application Support/Claude/claude_desktop_config.json and restart Claude. The apollo-mcp bridge is inside the app." = "Добавьте в ~/Library/Application Support/Claude/claude_desktop_config.json в раздел mcpServers и перезапустите Claude. Мост apollo-mcp лежит внутри приложения.";
+"Copied" = "Скопировано";
+"Copy" = "Копировать";
+"This build" = "Эта сборка";
+"Version" = "Версия";
+"Built" = "Собрана";
+"Source" = "Исходники";
+"unknown" = "неизвестно";
+"Update source" = "Источник обновлений";
+"Every 15 seconds the app compares the sources with its own build. “Update” builds a release via scripts/bundle.sh, swaps the app and restarts it. GitHub Releases will be added here later." = "Приложение раз в 15 секунд сверяет исходники со своей сборкой. «Обновить» собирает release через scripts/bundle.sh, подменяет приложение и перезапускает его. Позже сюда добавится GitHub Releases.";
+"Checking…" = "Проверяю…";
+"Build is up to date" = "Сборка свежая";
+"Check" = "Проверить";
+"Rebuild anyway" = "Пересобрать всё равно";
+"Update" = "Обновить";
+"Building release… The app works as usual." = "Собираю release… Приложение работает как обычно.";
+"New build is ready" = "Новая сборка готова";
+"Restart" = "Перезапустить";
+"Again" = "Ещё раз";
+"Updating Apollo Mixer" = "Обновление Apollo Mixer";
+"Close" = "Закрыть";
+
+/* HostViews */
+"Plugins run on the Mac's CPU, not on the Apollo DSP" = "Плагины работают на процессоре Mac, не на DSP Apollo";
+"INPUT" = "ВХОД";
+"OUTPUT" = "ВЫХОД";
+"ON" = "ВКЛ";
+"OFF" = "ВЫКЛ";
+"MUTE INPUT" = "ГЛУШИТЬ ВХОД";
+"Mutes the dry %@ in the monitor so only the processed sound is heard. The signal still goes to the driver as before." = "Выключает сухой %@ в мониторе, чтобы слышать только обработанный звук. В драйвер сигнал идёт как прежде.";
+"PLUGINS" = "ПЛАГИНЫ";
+"+ plugin" = "+ плагин";
+"Left is the chain input, right is the output" = "Слева — вход цепочки, справа — выход";
+"Input → output latency: driver, buffers and plugins" = "Задержка вход → выход: драйвер, буферы и плагины";
+"Delete" = "Удалить";
+"Delete chain “%@”?" = "Удалить цепочку «%@»?";
+"Cancel" = "Отмена";
+"The plugins and their settings in this chain will be lost." = "Плагины и их настройки в этой цепочке будут потеряны.";
+"OUTPUT OFF" = "ВЫХОД ВЫКЛЮЧЕН";
+"Move the chain to an enabled VIRTUAL pair" = "Перенести цепочку на включённую пару VIRTUAL";
+"enable VIRTUAL in Console" = "включи VIRTUAL в Console";
+"Enable" = "Включить";
+"Bypass" = "Байпас";
+"%@ · %@ — click to open" = "%@ · %@ — клик, чтобы открыть";
+"Open window" = "Открыть окно";
+"Move up" = "Выше";
+"Move down" = "Ниже";
+"Remove" = "Убрать";
+"Search: name or vendor" = "Поиск: название или вендор";
+"Audio Units effects: %lld. UAD plugins aren't needed here — Apollo has slots for them." = "Audio Units-эффекты: %lld. Плагины UAD сюда не нужны — для них есть слоты Apollo.";
+"New third-party plugin chain" = "Новая цепочка сторонних плагинов";
+"The input sound leaves the Apollo driver into plugins on the Mac's CPU and returns on a VIRTUAL channel — in the mixer it is a separate strip." = "Звук входа уходит из драйвера Apollo в плагины на процессоре Mac и возвращается на VIRTUAL-канал — в микшере это отдельная полоса.";
+"Input" = "Вход";
+"Stereo (input and the one after it)" = "Стерео (вход и следующий за ним)";
+"Output (stereo)" = "Выход (стерео)";
+" — off in Apollo" = " — выключен в Apollo";
+"Apollo was not found among the audio devices." = "Apollo не найден среди аудиоустройств.";
+"Create" = "Создать";
+"CPU\nplugins" = "CPU-\nплагины";
+"New third-party plugin (AU) chain on the Mac's CPU" = "Новая цепочка сторонних плагинов (AU) на процессоре Mac";
+"CPU waiting" = "CPU ждёт";
+"CPU off" = "CPU выкл";
+"CPU error" = "CPU ошибка";
+"Plugin host is running, buffer %lld. Overloads: %lld. Click to turn off." = "Хост плагинов работает, буфер %lld. Перегрузок: %lld. Клик — выключить.";
+"Host is on, but all plugins are bypassed or the chains are empty: the Apollo input is closed and the microphone is not in use. It will open by itself as soon as it's needed. Click to turn off." = "Хост включён, но все плагины в байпасе или цепочки пустые: вход Apollo закрыт, микрофон не используется. Откроется сам, как только понадобится. Клик — выключить.";
+"The third-party plugin host is off. Click to turn on." = "Хост сторонних плагинов выключен. Клик — включить.";
+" Click to try again." = " Клик — попробовать снова.";
+"State" = "Состояние";
+"running" = "работает";
+"idle: no active plugins, input closed" = "ждёт: нет работающих плагинов, вход закрыт";
+"Turn off" = "Выключить";
+"Turn on" = "Включить";
+"Buffer" = "Буфер";
+"%lld samples · %@ ms" = "%lld сэмплов · %@ ms";
+"Device" = "Устройство";
+"Driver latency" = "Задержка драйвера";
+"input %lld, output %lld samples" = "вход %lld, выход %lld сэмплов";
+"%.0f%% · overloads %d" = "%.0f%% · перегрузок %d";
+"CPU load" = "Нагрузка";
+"Third-party plugin host" = "Хост сторонних плагинов";
+"A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip." = "Меньше буфер — меньше задержка, но выше нагрузка и риск щелчков. Для гитары вживую обычно 64. Буфер меняется только для Apollo Mixer, у DAW свой.\n\nВход Apollo (для macOS это «микрофон») открыт, только пока хоть один плагин в цепочке работает. Если всё в байпасе, цепочки выключены или пусты, вход закрывается через 2 секунды; полоса VIRTUAL при этом молчит, сухой сигнал остаётся на полосе входа.";
+
+/* ContentView */
+"Connecting to UA Mixer Engine…" = "Подключение к UA Mixer Engine…";
+"No connection to UA Mixer Engine" = "Нет связи с UA Mixer Engine";
+"The Engine must be running (port 127.0.0.1:4710). UA Connect or UAD Console usually starts it." = "Engine должен быть запущен (порт 127.0.0.1:4710). Обычно его поднимает UA Connect или UAD Console.";
+"Reconnect" = "Переподключиться";
+"Update the app from source" = "Обновить приложение из исходников";
+"Plugins on this computer" = "Плагины на компьютере";
+"Settings" = "Настройки";
+"Building…" = "Сборка…";
+"Update available" = "Есть обновление";
+"REC — print inserts to the recording" = "REC — печатать вставки в запись";
+"MON — inserts in monitoring only" = "MON — вставки только в мониторинге";
+"Print of UAD inserts for all strips: REC — to the recording, MON — monitoring only. Currently: " = "Печать UAD-вставок всех полос: REC — в запись, MON — только мониторинг. Сейчас: ";
+"differs between strips" = "по-разному на полосах";
+
+/* ApolloMixerApp */
+"Check for Updates…" = "Проверить обновления…";
+"Open Session…" = "Открыть сессию…";
+"Save Session" = "Сохранить сессию";
+"Save Session As…" = "Сохранить сессию как…";
+"Undo “%@”" = "Отменить «%@»";
+"Undo" = "Отменить";
+"Redo “%@”" = "Повторить «%@»";
+"Redo" = "Повторить";
+"Scenes" = "Сцены";
+"Save Scene…" = "Запомнить сцену…";
+"New scene" = "Новая сцена";
+"Scene %lld" = "Сцена %lld";
+"Plugin" = "Плагин";
+"Plugins" = "Плагины";
+"Show hidden strips" = "Показывать скрытые полосы";
+"Strip" = "Полоса";
+"Previous strip" = "Предыдущая полоса";
+"Next strip" = "Следующая полоса";
+"Rename…" = "Переименовать…";
+"Show strip" = "Показать полосу";
+"Hide strip" = "Скрыть полосу";
+"Monitor" = "Монитор";
+"Mute monitors" = "Mute мониторов";
+
+/* Controls */
+"Double-click or ⌘-click to enter a value" = "Двойной клик или ⌘-клик — ввести значение";
+
+/* OutputMixViews */
+"MIX" = "МИКС";
+"%@ listens to its own mix (CUE)" = "%@ слушает свой микс (CUE)";
+"%@ is currently listening to the main mix (MIX)" = "%@ сейчас слушает основной микс (MIX)";
+"%@ is currently listening to the main mix (MIX). Edits here will be audible after switching to CUE." = "%@ сейчас слушает основной микс (MIX). Правки здесь будут слышны после переключения на CUE.";
+"Listen to CUE" = "Слушать CUE";
+"Pan in this mix" = "Pan в этом миксе";
+"stereo" = "стерео";
+"Send mute: this mix only" = "Mute посыла: только в этом миксе";
+"SOURCE" = "ИСТОЧНИК";
+"MIX — the output listens to the main mix, CUE — to this mix" = "MIX — выход слушает основной микс, CUE — этот микс";
+"Sends to %@ before or after the strip fader" = "Посылы в %@ до или после фейдера полосы";
+"Copy main mix" = "Копировать основной микс";
+"Levels, pan and mute of the main mix will become the sends of this mix" = "Уровни, pan и mute основного микса станут посылами этого микса";
+"Copy the main mix to %@?" = "Скопировать основной микс в %@?";
+"The current sends will be replaced, and you will hear it on the %@ output right away." = "Текущие посылы будут заменены, и это сразу будет слышно на выходе %@.";
+"The current sends will be replaced." = "Текущие посылы будут заменены.";
+"Assign ALT…" = "Назначить ALT…";
+"Make %@ the second monitors (ALT)" = "Сделать %@ вторыми мониторами (ALT)";
+"Which monitors play" = "Какие мониторы звучат";
+"Fine-tune the ALT monitor level" = "Подстройка уровня ALT-мониторов";
+"Return %@ to a normal output" = "Вернуть %@ обычным выходом";
+"Make %@ the ALT monitors?" = "Сделать %@ ALT-мониторами?";
+"Assign" = "Назначить";
+"Output %@ will play as the second monitors with the shared MONITOR volume. Its separate (cue) mix will be switched off meanwhile. You can revert with a right-click on the switch." = "Выход %@ будет звучать как вторые мониторы с общей громкостью MONITOR. Его отдельный микс (cue) на это время выключится. Вернуть можно правым кликом по переключателю.";
+
+/* PluginEditor */
+"No connection to the Engine" = "Нет связи с Engine";
+"Slot is empty" = "Слот пуст";
+"Put in a plugin…" = "Поставить плагин…";
+"Remove %@ from the slot?" = "Убрать %@ из слота?";
+"The plugin settings in the slot will be lost." = "Настройки плагина в слоте будут потеряны.";
+"slot %lld" = "слот %lld";
+"Turn the plugin off" = "Выключить плагин";
+"Turn the plugin on" = "Включить плагин";
+"Empty slot" = "Пустой слот";
+"Panel" = "Панель";
+"All parameters" = "Все параметры";
+"Show the instrument panel" = "Показать панель прибора";
+"Show all parameters as a grid" = "Показать все параметры сеткой";
+"Parameter" = "Параметр";
+"Replace…" = "Заменить…";
+"Remove the plugin from the slot" = "Убрать плагин из слота";
+"Parameters haven't arrived from the Engine yet" = "Параметры ещё не пришли от Engine";
+"Drag up/down, ⌥ for finer control" = "Тяните вверх/вниз, ⌥ — точнее";
+
+/* PluginPanelViews */
+"MORE PARAMETERS" = "ЕЩЁ ПАРАМЕТРЫ";
+
+/* PluginViews */
+"Format" = "Формат";
+"All" = "Все";
+"Usable UAD only" = "Только доступные UAD";
+"Rescan" = "Пересканировать";
+"Vendor" = "Вендор";
+"Category" = "Категория";
+"Runs on" = "Где работает";
+"CPU · can't be placed in Apollo" = "CPU · в Apollo не ставится";
+"Show in Finder" = "Показать в Finder";
+"Found: %lld of %lld" = "Найдено: %lld из %lld";
+"· scanned %@" = "· скан %@";
+"Third-party plugins are only in the catalog for now: only UAD plugins run on the Apollo DSP." = "Сторонние плагины пока только в каталоге: на DSP Apollo работают только UAD.";
+"Name, vendor, category" = "Название, вендор, категория";
+"Unison preamp" = "Unison-преамп";
+"Search UAD plugin" = "Поиск UAD-плагина";
+"Show unlicensed" = "Показать без лицензии";
+"Scanning…" = "Сканирую…";
+"The UAD catalog is empty — no connection to the Engine?" = "Каталог UAD пуст — нет связи с Engine?";
+
+/* SessionViews */
+"Session" = "Сессия";
+"Session could not be saved" = "Сессия не сохранилась";
+"Open Session" = "Открыть сессию";
+"Could not open the session" = "Не удалось открыть сессию";
+"Session was saved on %@" = "Сессия сохранена на %@";
+"%@ is connected now. Only what matches by channel will be applied." = "Сейчас подключён %@. Применится только то, что совпадает по каналам.";
+"Load" = "Загрузить";
+"Session was not fully loaded" = "Сессия загружена не целиком";
+"Enable 48V on %@?" = "Включить 48V на %@?";
+"This is how it was in the saved state. Ribbon and some dynamic microphones can be damaged. " = "Так было в сохранённом состоянии. Ленточные и некоторые динамические микрофоны можно повредить. ";
+"“Without 48V” will load everything else." = "«Без 48V» загрузит всё остальное.";
+"Without 48V" = "Без 48V";
+"Save" = "Сохранить";
+"Sessions and scenes" = "Сессии и сцены";
+"A/B: compare two mix variants (⌘B)" = "A/B: сравнить два варианта микса (⌘B)";
+"Open…" = "Открыть…";
+"Save…" = "Сохранить…";
+"Session: %@" = "Сессия: %@";
+"A scene is a snapshot of the mix (without CPU chains). Recall it with a click or ⌘1…⌘9; only the difference is applied." = "Сцена — снимок микса (без CPU-цепочек). Вызывается кликом или ⌘1…⌘9; применяется только разница.";
+"Update with the current mix" = "Обновить текущим миксом";
+"Scene name" = "Имя сцены";
+"Remember" = "Запомнить";
+"A/B: now %@" = "A/B: сейчас %@";
+"Copy to %@" = "Копировать в %@";
+"Switch" = "Переключить";
+"Save Strip Preset…" = "Сохранить пресет полосы…";
+"Strip preset %@" = "Пресет полосы %@";
+"Preamp, Unison and inserts with their parameters. Fader, pan and sends are not included." = "Преамп, Unison и вставки с параметрами. Фейдер, pan и посылы не входят.";
+"Preset could not be saved" = "Пресет не сохранился";
+"Apply Preset" = "Применить пресет";
+"No presets yet" = "Пресетов пока нет";
+"Delete Preset" = "Удалить пресет";
+"Preset was not applied" = "Пресет не применён";
+"Save Preset…" = "Сохранить пресет…";
+"Preset %@" = "Пресет %@";
+"Presets" = "Пресеты";
+"Presets for %@: stored in ~/Library/Application Support/ApolloMixer/Presets" = "Пресеты %@: хранятся в ~/Library/Application Support/ApolloMixer/Presets";
+
+/* SettingsView */
+"Mixer" = "Микшер";
+"CPU Plugins" = "Плагины CPU";
+"Updates" = "Обновления";
+"Device name" = "Имя устройства";
+"Return — save to the Engine" = "Return — сохранить в Engine";
+"Inputs and Outputs" = "Входы и выходы";
+"Optical input: S/PDIF (2 channels) or ADAT (up to 8). Changes the set of driver inputs and channels" = "Оптический вход: S/PDIF (2 канала) или ADAT (до 8). Меняет набор входов и каналов драйвера";
+"Reference level of the monitor output. Off — the level is lower (Pad)" = "Опорный уровень мониторного выхода. Выключено — уровень ниже (Pad)";
+"Reference level of line outputs 3/4: +4 dBu or −10 dBV" = "Опорный уровень линейных выходов 3/4: +4 dBu или −10 dBV";
+"Monitoring latency" = "Задержка мониторинга";
+"All inputs have 0 latency." = "У всех входов задержка 0.";
+"Meters" = "Метры";
+"Switch Digital Input to %@?" = "Переключить Digital Input на %@?";
+"The set of digital inputs and driver channels changes: the DAW will see the audio device anew." = "Меняется набор цифровых входов и каналов драйвера: DAW увидит аудиоустройство заново.";
+"Preset" = "Пресет";
+"Driver inputs · %lld" = "Входы драйвера · %lld";
+"Driver outputs · %lld" = "Выходы драйвера · %lld";
+"Channels seen by the DAW and Core Audio. Changing the map is still done in UAD Console." = "Каналы, которые видят DAW и Core Audio. Изменение карты пока делается в UAD Console.";
+"Could not read the map: %@" = "Не удалось прочитать карту: %@";
+
+/* StripViews */
+"Enable 48V phantom power?" = "Включить фантомное питание 48V?";
+"Ribbon and some dynamic microphones can be damaged. Turn down the monitor volume before enabling." = "Ленточные и некоторые динамические микрофоны можно повредить. Перед включением уберите громкость мониторов.";
+"Unison slot is empty — click to choose a preamp" = "Слот Unison пуст — клик, чтобы выбрать преамп";
+"%@ — click to open" = "%@ — клик, чтобы открыть";
+"Open" = "Открыть";
+"Remove Unison" = "Убрать Unison";
+"Gain. Double-click or ⌥-click — default" = "Gain. Двойной клик или ⌥-клик — по умолчанию";
+"Hi-Z switches on by itself when a plug is inserted in the front jack" = "Hi-Z включается сам, когда в передний разъём вставлен штекер";
+"Channel delay in samples: inserts plus Input Delay Compensation" = "Задержка канала в сэмплах: инсерты плюс Input Delay Compensation";
+"REC: inserts are printed to the recording. Click — monitoring only (MON)" = "REC: вставки печатаются в запись. Клик — только мониторинг (MON)";
+"MON: inserts in monitoring only, the dry signal goes to the recording. Click — print (REC)" = "MON: вставки только в мониторинге, в запись идёт сухой сигнал. Клик — печатать (REC)";
+"Empty slot — click to put in a plugin" = "Пустой слот — клик, чтобы поставить плагин";
+"Open %@" = "Открыть %@";
+"Double-click or ⌥-click — 0 dB" = "Двойной клик или ⌥-клик — 0 dB";
+"SENDS" = "ПОСЫЛЫ";
+"Talkback send to %@" = "Посыл talkback в %@";
+"Talkback level" = "Уровень talkback";
+"Click — turn on and keep on, click again — turn off. Hold — talkback while held. The monitors are dimmed (DIM) in the meantime." = "Клик — включить и оставить, ещё клик — выключить. Удержание — talkback, пока держишь. Мониторы на это время приглушаются (DIM).";
+"Headphones listen to the main mix (MIX) or to their own mix (CUE, tab %@)" = "Наушники слушают основной микс (MIX) или свой микс (CUE, вкладка %@)";
+"Volume — with the knob on the device" = "Громкость — ручкой на приборе";
+"%@ — click: select, double-click: rename" = "%@ — клик: выбрать, двойной клик: переименовать";
+"Restore name “%@”" = "Вернуть имя «%@»";
+"Color" = "Цвет";
+"No color" = "Без цвета";
+
+/* MixerClientError */
+"not connected" = "нет соединения";
+"no reply before the timeout" = "нет ответа до таймаута";
+"connection closed" = "соединение закрыто";
+"empty path" = "пустой путь";
+"invalid JSON: %@" = "некорректный JSON: %@";
+
+/* AudioHost */
+"Apollo was not found among the audio devices" = "Apollo не найден среди аудиоустройств";
+"No access to the inputs: System Settings → Privacy → Microphone → Apollo Mixer" = "Нет доступа к входам: Системные настройки → Конфиденциальность → Микрофон → Apollo Mixer";
+"Could not open Apollo: %@" = "Не удалось открыть Apollo: %@";
+"%@: this is not an Audio Unit" = "%@: это не Audio Unit";
+"the plugin has no audio output" = "у плагина нет аудиовыхода";
+"the plugin accepts neither stereo nor mono" = "плагин не принимает ни стерео, ни моно";
+
+/* MixerState */
+"connection closed: %@" = "соединение закрыто: %@";
+"output %lld" = "выход %lld";
+"parameter" = "параметр";
+
+/* StripColor */
+"Red" = "Красный";
+"Orange" = "Оранжевый";
+"Yellow" = "Жёлтый";
+"Green" = "Зелёный";
+"Teal" = "Бирюзовый";
+"Blue" = "Синий";
+"Purple" = "Фиолетовый";
+"Pink" = "Розовый";
+
+/* PluginCatalog */
+"owned" = "куплен";
+"demo, days left: %lld" = "демо, осталось дней: %lld";
+"demo can be started" = "можно включить демо";
+"no license" = "нет лицензии";
+
+/* PluginPanels */
+"Impedance" = "Импеданс";
+"Phase" = "Фаза";
+"Gain" = "Усиление";
+"Drive" = "Драйв";
+"Level" = "Уровень";
+"Output" = "Выход";
+"Attack" = "Атака";
+"Release" = "Отпускание";
+"Meter" = "Метр";
+"Mode" = "Режим";
+"Low" = "Низ";
+"High" = "Верх";
+"Frequency" = "Частота";
+"Width" = "Ширина";
+"High cut" = "Срез верха";
+
+/* MixerSnapshot */
+"The file was saved by a newer version of Apollo Mixer (format %lld)." = "Файл сохранён более новой версией Apollo Mixer (формат %lld).";
+
+/* SessionManager */
+"No connection to the Engine: nothing to save." = "Нет связи с Engine: сохранять нечего.";
+"Session “%@” saved: %lld values" = "Сессия «%@» сохранена: %lld значений";
+"Loading “%@”" = "Загрузка «%@»";
+"Scene “%@” saved" = "Сцена «%@» сохранена";
+"Scene “%@”" = "Сцена «%@»";
+"Scene “%@”: %@" = "Сцена «%@»: %@";
+"Scene “%@” updated" = "Сцена «%@» обновлена";
+"Scenes could not be saved: %@" = "Сцены не сохранились: %@";
+"Variant %@: %@" = "Вариант %@: %@";
+"Variant %@ copied to %@" = "Вариант %@ скопирован в %@";
+"Strip preset “%@” saved" = "Пресет полосы «%@» сохранён";
+"Preset “%@” → %@" = "Пресет «%@» → %@";
+"The slot is empty: nothing to save." = "Слот пуст: сохранять нечего.";
+"Preset “%@” for %@ saved" = "Пресет «%@» для %@ сохранён";
+"The preset is for %@, but the slot has %@." = "Пресет для %@, а в слоте %@.";
+"nothing" = "пусто";
+"Session “%@”" = "Сессия «%@»";
+
+/* SnapshotApplier */
+"no changes" = "изменений нет";
+"changed %lld" = "изменено %lld";
+"plugins failed to load: %@" = "плагины не встали: %@";
+"errors: %lld" = "ошибок %lld";
+"skipped: %@" = "пропущено: %@";
+"not in the mixer: %lld" = "нет в микшере: %lld";
+"no connection to the Engine" = "нет связи с Engine";
+
+/* UpdateManager */
+"Local sources" = "Локальные исходники";
+"The build doesn't know where the sources are (no ApolloSourceRoot). Build via scripts/bundle.sh." = "Сборка не знает, где исходники (нет ApolloSourceRoot). Соберите через scripts/bundle.sh.";
+"…and %lld more" = "…и ещё %lld";
+"Sources changed: %lld" = "Изменены исходники: %lld";
+"Source folder is unknown." = "Неизвестна папка исходников.";
+"The build finished with code %lld. See the build log for details." = "Сборка завершилась с кодом %lld. Подробности в журнале сборки.";
+"The build succeeded, but %@ did not appear." = "Сборка прошла, но %@ не появился.";
+"▶︎ %@: building release…" = "▶︎ %@: сборка release…";
+"✓ Done: %@" = "✓ Готово: %@";
+"The new build isn't ready." = "Новая сборка не готова.";
+
+/* GeneralSettingsView */
+"General" = "Основные";
+"System" = "Системный";
+"Language" = "Язык";
+"Interface language" = "Язык интерфейса";
+"Restart the app to apply the language." = "Перезапустите приложение, чтобы применить язык.";

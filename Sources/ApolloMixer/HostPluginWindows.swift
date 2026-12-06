@@ -5,8 +5,8 @@ import AudioToolbox
 import AudioToolbox.AUCocoaUIView
 import CoreAudioKit
 
-/// Родные окна сторонних плагинов. Порядок: AUv3 view controller → Cocoa UI из AUv2 →
-/// стандартное окно параметров от macOS (AUGenericView), если своего интерфейса у плагина нет.
+/// Native windows of third-party plugins. Order: AUv3 view controller → Cocoa UI from AUv2 →
+/// the standard parameters window from macOS (AUGenericView) if the plugin has no UI of its own.
 @MainActor
 final class HostPluginWindows: NSObject, NSWindowDelegate {
     static let shared = HostPluginWindows()
@@ -36,7 +36,7 @@ final class HostPluginWindows: NSObject, NSWindowDelegate {
                 } else {
                     let generic = AUGenericView(audioUnit: unit.audioUnit, displayFlags: AUGenericViewDisplayFlags(rawValue: 0b111))
                     generic.showsExpertParameters = true
-                    self.present(generic, controller: nil, title: title + " (параметры)", id: pluginID)
+                    self.present(generic, controller: nil, title: title + String(localized: " (parameters)"), id: pluginID)
                 }
             }
         }
@@ -71,12 +71,12 @@ final class HostPluginWindows: NSObject, NSWindowDelegate {
         MainActor.assumeIsolated {
             guard let window = notification.object as? NSWindow, let raw = window.identifier?.rawValue, let id = UUID(uuidString: raw) else { return }
             windows[id] = nil
-            // Что накрутили в окне плагина — сразу на диск.
+            // Whatever was tweaked in the plugin window goes straight to disk.
             host?.captureStates()
         }
     }
 
-    /// Интерфейс AUv2 из `kAudioUnitProperty_CocoaUI`.
+    /// AUv2 interface from `kAudioUnitProperty_CocoaUI`.
     static func cocoaView(_ unit: AudioUnit) -> NSView? {
         var size: UInt32 = 0
         var writable: DarwinBoolean = false

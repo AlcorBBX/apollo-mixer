@@ -1,14 +1,14 @@
 import Foundation
 
-/// MCP: миксы выходов (HP, LINE 3/4) и ALT-мониторы.
+/// MCP: output mixes (HP, LINE 3/4) and ALT monitors.
 extension MixerToolbox {
     func outputMixTools() -> [MCPTool] {
         [
             MCPTool(
                 name: "get_output_mix",
-                title: "Микс выхода",
-                description: "Миксы наушников и LINE 3/4 (cue): источник (MIX — выход слушает основной микс, CUE — свой микс), моно, PRE/POST и посыл каждой полосы и AUX-возврата (level_db, pan, mute). Без output — все активные миксы. Ещё состояние ALT-мониторов.",
-                inputSchema: Schema.object(["output": Schema.string("Имя выхода: \"HP\", \"LINE 3/4\" (или cue1, cue2)")]),
+                title: "Output mix",
+                description: "Headphone and LINE 3/4 mixes (cue): source (MIX — the output listens to the main mix, CUE — to its own mix), mono, PRE/POST and the send of each strip and AUX return (level_db, pan, mute). Without output — all active mixes. Also the state of the ALT monitors.",
+                inputSchema: Schema.object(["output": Schema.string("Output name: \"HP\", \"LINE 3/4\" (or cue1, cue2)")]),
                 readOnly: true
             ) { [unowned self] args, client in
                 self.agent.noteRead(client: client)
@@ -27,22 +27,22 @@ extension MixerToolbox {
             },
             MCPTool(
                 name: "set_output_mix",
-                title: "Править микс выхода",
+                title: "Edit an output mix",
                 description: """
-                Микс выхода HP или LINE 3/4. channels — {"ANALOG 1": {"level_db": -6, "pan": -0.3, "mute": false}, "AUX 1": -10} \
-                (число — только уровень). source: mix|cue — что слышно на выходе: основной микс или этот cue-микс. \
-                copy_from_main — сначала скопировать в cue уровни, pan и mute основного микса. post_fader — посылы после фейдера. \
-                Если микс слышен (source=cue), подъём посыла больше чем на 10 dB выше −30 dB требует подтверждения человека.
+                Mix of the HP or LINE 3/4 output. channels — {"ANALOG 1": {"level_db": -6, "pan": -0.3, "mute": false}, "AUX 1": -10} \
+                (a number is the level only). source: mix|cue — what is audible on the output: the main mix or this cue mix. \
+                copy_from_main — first copy the main mix's levels, pan and mute into the cue. post_fader — sends after the fader. \
+                If the mix is audible (source=cue), raising a send by more than 10 dB above −30 dB requires human confirmation.
                 """,
                 inputSchema: Schema.object([
-                    "output": Schema.string("\"HP\" или \"LINE 3/4\""),
-                    "source": Schema.enumeration(["mix", "cue"], "MIX — основной микс, CUE — этот микс"),
-                    "mono": Schema.bool("Моно на выходе"),
-                    "post_fader": Schema.bool("Посылы на этот cue после фейдера полосы"),
-                    "copy_from_main": Schema.bool("Скопировать основной микс в этот cue перед остальными изменениями"),
+                    "output": Schema.string("\"HP\" or \"LINE 3/4\""),
+                    "source": Schema.enumeration(["mix", "cue"], "MIX — the main mix, CUE — this mix"),
+                    "mono": Schema.bool("Mono on the output"),
+                    "post_fader": Schema.bool("Sends to this cue are after the strip fader"),
+                    "copy_from_main": Schema.bool("Copy the main mix into this cue before the other changes"),
                     "channels": .object([
                         "type": .string("object"),
-                        "description": .string("Полоса или AUX → {level_db (−144…12), pan (−1…1), mute} или просто число dB"),
+                        "description": .string("Strip or AUX → {level_db (−144…12), pan (−1…1), mute} or just a number in dB"),
                         "additionalProperties": .object(["type": .array([.string("number"), .string("object")])]),
                     ]),
                 ], required: ["output"]),
@@ -50,30 +50,30 @@ extension MixerToolbox {
             ) { [unowned self] args, client in try await self.setOutputMix(args, client: client) },
             MCPTool(
                 name: "set_alt_monitor",
-                title: "ALT-мониторы",
+                title: "ALT monitors",
                 description: """
-                Переключение мониторов MAIN/ALT. monitor: main | alt1 (alt2 у приборов с двумя ALT). alt_count — сколько выходов \
-                назначено ALT (на Twin X максимум 1: ALT — выход LINE 3/4, и пока он ALT, cue-микс LINE 3/4 выключен). \
-                alt_trim_db — подстройка уровня ALT (−30…30); подъём больше чем на 10 dB требует подтверждения.
+                Switching monitors MAIN/ALT. monitor: main | alt1 (alt2 on devices with two ALTs). alt_count — how many outputs \
+                are assigned as ALT (on Twin X at most 1: ALT is the LINE 3/4 output, and while it is ALT, the LINE 3/4 cue mix is off). \
+                alt_trim_db — ALT level trim (−30…30); raising by more than 10 dB requires confirmation.
                 """,
                 inputSchema: Schema.object([
-                    "monitor": Schema.enumeration(["main", "alt1", "alt2"], "Что звучит"),
-                    "alt_count": Schema.number("Сколько ALT-мониторов включено, 0…MaxAltMons"),
-                    "alt_trim_db": Schema.number("Подстройка уровня ALT 1, dB"),
+                    "monitor": Schema.enumeration(["main", "alt1", "alt2"], "What plays"),
+                    "alt_count": Schema.number("How many ALT monitors are enabled, 0…MaxAltMons"),
+                    "alt_trim_db": Schema.number("ALT 1 level trim, dB"),
                 ]),
                 readOnly: false
             ) { [unowned self] args, client in try await self.setAltMonitor(args, client: client) },
         ]
     }
 
-    // MARK: - Чтение
+    // MARK: - Reading
 
     func outputMix(_ name: String) throws -> OutputMix {
         guard let mix = mixer.outputMix(named: name) else {
-            throw ToolError("Нет выхода «\(name)». Есть: \(mixer.outputMixes.map(\.name).joined(separator: ", "))")
+            throw ToolError("No output “\(name)”. Available: \(mixer.outputMixes.map(\.name).joined(separator: ", "))")
         }
         guard mixer.bool(mix.outputPath + "/Active") else {
-            throw ToolError("Микс \(mix.name) сейчас выключен (выход назначен ALT-монитором). Его можно вернуть: set_alt_monitor alt_count=0.")
+            throw ToolError("Mix \(mix.name) is currently off (the output is assigned as an ALT monitor). You can bring it back: set_alt_monitor alt_count=0.")
         }
         return mix
     }
@@ -111,18 +111,18 @@ extension MixerToolbox {
         ])
     }
 
-    // MARK: - Запись
+    // MARK: - Writing
 
     private func setOutputMix(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
-        guard let name = args["output"]?.stringValue else { throw ToolError("Нужен output") }
+        guard let name = args["output"]?.stringValue else { throw ToolError("output is required") }
         let mix = try outputMix(name)
         var writes: [Write] = []
         if args["copy_from_main"]?.boolValue == true {
             for (path, value) in mixer.copyMainMixWrites(to: mix) {
-                writes.append(Write(path, value, continuous: !path.hasSuffix("/Bypass"), label: "копия основного микса"))
+                writes.append(Write(path, value, continuous: !path.hasSuffix("/Bypass"), label: "copy of the main mix"))
             }
-            // В журнал — одна строка, а не по строке на посыл.
-            if !writes.isEmpty { writes[0] = Write(writes[0].path, writes[0].value, continuous: writes[0].continuous, label: "копия основного микса (\(writes.count) записей)") }
+            // One line in the log, not one per send.
+            if !writes.isEmpty { writes[0] = Write(writes[0].path, writes[0].value, continuous: writes[0].continuous, label: "copy of the main mix (\(writes.count) writes)") }
         }
 
         var raised: [String] = []
@@ -145,7 +145,7 @@ extension MixerToolbox {
                     writes.append(Write(item.send + "/Gain", .number(value), continuous: true, label: "\(item.name) \(Self.db(value))"))
                 }
                 if let pan {
-                    guard mixer.sendHasPan(item.send) else { throw ToolError("У \(item.name) в cue нет панорамы (стерео-возврат).") }
+                    guard mixer.sendHasPan(item.send) else { throw ToolError("\(item.name) has no pan in the cue (stereo return).") }
                     let value = clamp(pan, -1, 1)
                     writes.append(Write(item.send + "/Pan", .number(value), continuous: true, label: "\(item.name) pan \(String(format: "%.2f", value))"))
                 }
@@ -153,7 +153,7 @@ extension MixerToolbox {
             }
         }
         if let mono = args["mono"]?.boolValue {
-            writes.append(Write(mix.outputPath + "/MixToMono", .bool(mono), label: "MONO \(mono ? "вкл" : "выкл")"))
+            writes.append(Write(mix.outputPath + "/MixToMono", .bool(mono), label: "MONO \(mono ? "on" : "off")"))
         }
         if let post = args["post_fader"]?.boolValue {
             writes.append(Write(mix.postFaderPath, .bool(post), label: post ? "POST" : "PRE"))
@@ -161,15 +161,15 @@ extension MixerToolbox {
         var finalSource = mixer.source(of: mix)
         if let raw = args["source"]?.stringValue {
             guard let source = OutputMixSource.allCases.first(where: { $0.title.lowercased() == raw.lowercased() || $0.rawValue == raw.lowercased() }) else {
-                throw ToolError("source: mix или cue")
+                throw ToolError("source: mix or cue")
             }
             finalSource = source
-            // Источник последним: сначала собрать микс, потом переключить выход на него.
-            writes.append(Write(mix.outputPath + "/MixInSource", .string(source.rawValue), label: "источник \(source.title)"))
+            // Source last: first build the mix, then switch the output to it.
+            writes.append(Write(mix.outputPath + "/MixInSource", .string(source.rawValue), label: "source \(source.title)"))
         }
         if finalSource == .cue, !raised.isEmpty {
-            try await approve(client: client, title: "Поднять посылы в \(mix.name)?",
-                              detail: "Микс слышен на выходе \(mix.name): " + raised.joined(separator: ", ") + ".")
+            try await approve(client: client, title: "Raise the sends in \(mix.name)?",
+                              detail: "The mix is audible on the \(mix.name) output: " + raised.joined(separator: ", ") + ".")
         }
         return try await perform(writes, tool: "set_output_mix", subject: mix.name, client: client)
     }
@@ -177,17 +177,17 @@ extension MixerToolbox {
     private func mixSource(_ name: String, in sources: [(node: String, name: String, send: String)]) throws -> (node: String, name: String, send: String) {
         let key = name.lowercased().replacingOccurrences(of: " ", with: "")
         if let match = sources.first(where: { $0.name.lowercased().replacingOccurrences(of: " ", with: "") == key }) { return match }
-        // Левое имя стереопары («ANALOG 1» для «ANALOG 1/2») и номер полосы — через общий разбор полос.
+        // Left name of a stereo pair ("ANALOG 1" for "ANALOG 1/2") and the strip number — via the shared strip parsing.
         if let index = try? channel(["channel": .string(name)]),
            let match = sources.first(where: { $0.node == "\(Self.device)/inputs/\(index)" }) {
             return match
         }
-        throw ToolError("В миксе нет «\(name)». Есть: \(sources.map(\.name).joined(separator: ", "))")
+        throw ToolError("There is no “\(name)” in the mix. Available: \(sources.map(\.name).joined(separator: ", "))")
     }
 
     private func setAltMonitor(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
         let alt = mixer.altMonitors
-        guard alt.isAvailable else { throw ToolError("У прибора нет ALT-мониторов.") }
+        guard alt.isAvailable else { throw ToolError("The device has no ALT monitors.") }
         var writes: [Write] = []
         var enabledCount = alt.enabled.count
         var selection = alt.selection
@@ -198,7 +198,7 @@ extension MixerToolbox {
             case "main", "0": wanted = 0
             case "alt", "alt1", "1": wanted = 1
             case "alt2", "2": wanted = 2
-            default: throw ToolError("monitor: main, alt1 или alt2")
+            default: throw ToolError("monitor: main, alt1 or alt2")
             }
         } else if let number = args["monitor"]?.doubleValue {
             wanted = Int(number)
@@ -207,9 +207,9 @@ extension MixerToolbox {
         if let count = args["alt_count"]?.doubleValue.map({ Int($0) }) {
             let limit = min(alt.maxAlts, alt.outputs.count)
             guard (0...limit).contains(count) else { throw ToolError("alt_count: 0…\(limit)") }
-            // Выключаемый ALT не должен оставаться выбранным.
+            // An ALT being switched off must not stay selected.
             if selection > count, (wanted ?? selection) > count {
-                writes.append(Write("\(Self.device)/AltMonSelection", .number(0), label: "монитор MAIN"))
+                writes.append(Write("\(Self.device)/AltMonSelection", .number(0), label: "MAIN monitor"))
                 selection = 0
             }
             for (position, output) in alt.outputs.enumerated() where position < limit {
@@ -217,7 +217,7 @@ extension MixerToolbox {
                 let path = "\(Self.device)/outputs/\(output)/AltMonEnabled"
                 if mixer.bool(path) != on {
                     let outputName = mixer.string("\(Self.device)/outputs/\(output)/Name") ?? "OUT \(output)"
-                    writes.append(Write(path, .bool(on), label: on ? "\(outputName) → ALT \(position + 1)" : "\(outputName) снова обычный выход"))
+                    writes.append(Write(path, .bool(on), label: on ? "\(outputName) → ALT \(position + 1)" : "\(outputName) is a normal output again"))
                 }
             }
             enabledCount = count
@@ -228,8 +228,8 @@ extension MixerToolbox {
             let value = clamp(trim, -30, 30)
             let current = mixer.double(path) ?? 0
             if value > current + 10 {
-                try await approve(client: client, title: "Поднять ALT на \(String(format: "%.0f", value - current)) dB?",
-                                  detail: "Подстройка ALT-мониторов: \(Self.db(current)) → \(Self.db(value)).")
+                try await approve(client: client, title: "Raise ALT by \(String(format: "%.0f", value - current)) dB?",
+                                  detail: "ALT monitor trim: \(Self.db(current)) → \(Self.db(value)).")
             }
             writes.append(Write(path, .number(value), continuous: true, label: "ALT trim \(Self.db(value))"))
         }
@@ -237,11 +237,11 @@ extension MixerToolbox {
         if let wanted {
             guard wanted <= enabledCount else {
                 throw ToolError(enabledCount == 0
-                    ? "ALT-мониторы не назначены. Сначала alt_count=1 (на Twin X ALT — выход LINE 3/4)."
-                    : "Есть только ALT 1…\(enabledCount).")
+                    ? "No ALT monitors are assigned. First alt_count=1 (on Twin X the ALT is the LINE 3/4 output)."
+                    : "Only ALT 1…\(enabledCount) exist.")
             }
-            writes.append(Write("\(Self.device)/AltMonSelection", .number(Double(wanted)), label: "монитор \(AltMonitors.label(wanted))"))
+            writes.append(Write("\(Self.device)/AltMonSelection", .number(Double(wanted)), label: "monitor \(AltMonitors.label(wanted))"))
         }
-        return try await perform(writes, tool: "set_alt_monitor", subject: "Мониторы", client: client)
+        return try await perform(writes, tool: "set_alt_monitor", subject: "Monitors", client: client)
     }
 }

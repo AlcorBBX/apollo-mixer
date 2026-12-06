@@ -1,18 +1,18 @@
 import Foundation
 
-/// Микс выхода (cue): HP, LINE 3/4, CUE 3/4. Собирается из посылов `inputs/N/sends/M` с `ID == cueK`.
+/// Output mix (cue): HP, LINE 3/4, CUE 3/4. Built from the sends `inputs/N/sends/M` with `ID == cueK`.
 ///
-/// Что лежит в Engine (Twin X Gen 2, проверено записью с возвратом):
-/// - `outputs/K-1` — cue-выход: `MixInSource` `"mon"` (слушает основной микс) или `"cue"` (свой микс), `MixToMono`, метры;
-/// - `inputs/N/sends/M`: `GainTapered`/`Gain`, `Pan`, `Bypass` (mute посыла);
-/// - `auxs/A/sends/S` с тем же `ID` — возврат AUX в этот микс (pan у стерео-возврата нет);
-/// - `/devices/0/HP{K}SendPostFader` — посылы на этот cue до или после фейдера.
+/// What lives in the Engine (Twin X Gen 2, verified by a write with read-back):
+/// - `outputs/K-1` — the cue output: `MixInSource` `"mon"` (listens to the main mix) or `"cue"` (its own mix), `MixToMono`, meters;
+/// - `inputs/N/sends/M`: `GainTapered`/`Gain`, `Pan`, `Bypass` (send mute);
+/// - `auxs/A/sends/S` with the same `ID` — the AUX return into this mix (a stereo return has no pan);
+/// - `/devices/0/HP{K}SendPostFader` — sends to this cue before or after the fader.
 public struct OutputMix: Identifiable, Hashable, Sendable {
-    /// `cue1`…`cue4` — так посыл называет себя в `ID`.
+    /// `cue1`…`cue4` — that's how a send names itself in `ID`.
     public let id: String
-    /// Номер cue-шины с единицы.
+    /// Cue bus number, one-based.
     public let number: Int
-    /// Индекс cue-выхода в `/devices/0/outputs`.
+    /// Index of the cue output in `/devices/0/outputs`.
     public let output: Int
     public let name: String
 
@@ -20,33 +20,33 @@ public struct OutputMix: Identifiable, Hashable, Sendable {
     public var postFaderPath: String { "/devices/0/HP\(number)SendPostFader" }
 }
 
-/// Источник cue-выхода, переключатель MIX/CUE.
+/// Source of a cue output, the MIX/CUE switch.
 public enum OutputMixSource: String, Sendable, CaseIterable {
-    /// Выход слушает основной (мониторный) микс.
+    /// The output listens to the main (monitor) mix.
     case mix = "mon"
-    /// Выход слушает свой микс из посылов.
+    /// The output listens to its own mix built from sends.
     case cue = "cue"
 
     public var title: String { self == .mix ? "MIX" : "CUE" }
 }
 
-/// ALT-мониторы. На Twin X один ALT — выход LINE 3/4 (`outputs/6`).
+/// ALT monitors. On Twin X the single ALT is the LINE 3/4 output (`outputs/6`).
 ///
-/// - `MaxAltMons` (readonly) — сколько ALT умеет прибор;
-/// - `outputs/N/AltMonEnabled` — выход назначен ALT-монитором (в Console это «Alt Count»).
-///   Пока он ALT, cue-микс этого выхода выключен (`Active=false`);
-/// - `AltMonSelection` — что сейчас звучит: 0 = MAIN, 1 = ALT 1, 2 = ALT 2;
-/// - `outputs/N/AltMonTrim` — подстройка уровня ALT, −30…30 dB.
+/// - `MaxAltMons` (readonly) — how many ALTs the device supports;
+/// - `outputs/N/AltMonEnabled` — the output is assigned as an ALT monitor (in Console it's "Alt Count").
+///   While it is ALT, this output's cue mix is off (`Active=false`);
+/// - `AltMonSelection` — what is playing now: 0 = MAIN, 1 = ALT 1, 2 = ALT 2;
+/// - `outputs/N/AltMonTrim` — ALT level trim, −30…30 dB.
 public struct AltMonitors: Equatable, Sendable {
     public var maxAlts: Int
-    /// Выходы, которые могут быть ALT, по порядку ALT 1, ALT 2.
+    /// Outputs that can be ALT, in order ALT 1, ALT 2.
     public var outputs: [Int]
-    /// Какие из них сейчас назначены ALT.
+    /// Which of them are currently assigned as ALT.
     public var enabled: [Int]
     public var selection: Int
 
     public var isAvailable: Bool { maxAlts > 0 && !outputs.isEmpty }
-    /// Сколько вариантов у переключателя: MAIN плюс назначенные ALT.
+    /// How many options the switch has: MAIN plus the assigned ALTs.
     public var choices: Int { 1 + enabled.count }
 
     public static func label(_ selection: Int) -> String { selection == 0 ? "MAIN" : "ALT \(selection)" }
@@ -55,12 +55,12 @@ public struct AltMonitors: Equatable, Sendable {
 extension MixerState {
     static let devicePath = "/devices/0"
 
-    /// Активные cue-миксы прибора. LINE 3/4, назначенный ALT-монитором, сюда не попадает.
+    /// Active cue mixes of the device. LINE 3/4 assigned as an ALT monitor doesn't appear here.
     public var outputMixes: [OutputMix] {
         allOutputMixes.filter { bool($0.outputPath + "/Active") }
     }
 
-    /// Все cue-выходы, включая неактивные.
+    /// All cue outputs, including inactive ones.
     public var allOutputMixes: [OutputMix] {
         let cueOutputs = childIndices(of: "\(Self.devicePath)/outputs").filter {
             string("\(Self.devicePath)/outputs/\($0)/IOType") == "Cue"
@@ -72,7 +72,7 @@ extension MixerState {
         }
     }
 
-    /// Микс по имени выхода («HP», «line 3/4», «LINE 3-4»), по `cueN` или по номеру.
+    /// A mix by output name ("HP", "line 3/4", "LINE 3-4"), by `cueN` or by number.
     public func outputMix(named raw: String) -> OutputMix? {
         let key = Self.mixKey(raw)
         return allOutputMixes.first {
@@ -86,21 +86,21 @@ extension MixerState {
             .replacingOccurrences(of: "-", with: "/")
     }
 
-    /// Путь посыла узла (`/devices/0/inputs/3` или `/devices/0/auxs/0`) в этот микс.
+    /// Send path of a node (`/devices/0/inputs/3` or `/devices/0/auxs/0`) into this mix.
     public func sendPath(from node: String, to mix: OutputMix) -> String? {
         childIndices(of: node + "/sends")
             .first { string("\(node)/sends/\($0)/ID") == mix.id }
             .map { "\(node)/sends/\($0)" }
     }
 
-    /// У посыла стерео-возврата AUX свойство `Pan` есть, но без значения: панорамы нет.
+    /// The send of a stereo AUX return has a `Pan` property, but without a value: there is no pan.
     public func sendHasPan(_ send: String) -> Bool { double(send + "/Pan") != nil }
 
     public func source(of mix: OutputMix) -> OutputMixSource {
         OutputMixSource(rawValue: string(mix.outputPath + "/MixInSource") ?? "") ?? .mix
     }
 
-    /// Узлы, которые шлют в микс: видимые полосы входов, затем AUX-возвраты.
+    /// Nodes that send into the mix: visible input strips, then AUX returns.
     public func mixSources(for mix: OutputMix) -> [(node: String, name: String, send: String)] {
         var result: [(String, String, String)] = []
         for index in visibleInputs {
@@ -114,8 +114,8 @@ extension MixerState {
         return result
     }
 
-    /// Записи «скопировать основной микс в cue»: уровень фейдера, pan и mute полос входов
-    /// становятся уровнем, pan и mute посылов. AUX-возвраты берут свой фейдер и mute.
+    /// Writes for "copy the main mix into the cue": the fader level, pan and mute of the input strips
+    /// become the level, pan and mute of the sends. AUX returns take their own fader and mute.
     public func copyMainMixWrites(to mix: OutputMix) -> [(path: String, value: JSONValue)] {
         var writes: [(String, JSONValue)] = []
         for source in mixSources(for: mix) {

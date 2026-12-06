@@ -1,14 +1,14 @@
 @preconcurrency import AVFoundation
 import Foundation
 
-/// Инструменты MCP для CPU-цепочек: сторонние Audio Units на процессоре Mac.
-/// Звук идёт со входа Apollo через цепочку в пару VIRTUAL и возвращается в микшер её полосой.
+/// MCP tools for CPU chains: third-party Audio Units on the Mac's CPU.
+/// Sound goes from the Apollo input through the chain into a VIRTUAL pair and returns to the mixer on its strip.
 @MainActor
 public final class HostToolbox {
     public let host: AudioHost
     public let mixer: MixerState
     public let catalog: PluginCatalog
-    /// Приложение открывает родное окно плагина по его id.
+    /// The app opens a plugin's native window by its id.
     public var openPluginWindow: (@MainActor (UUID) -> Void)?
 
     public init(host: AudioHost, mixer: MixerState, catalog: PluginCatalog) {
@@ -23,12 +23,12 @@ public final class HostToolbox {
         for tool in tools() { server.register(tool) }
     }
 
-    /// Путь для подсветки полосы цепочки в UI.
+    /// Path for highlighting the chain's strip in the UI.
     public static func touchPath(_ chainID: UUID) -> String { "host/\(chainID.uuidString)" }
 
-    // MARK: - Создание цепочки (общая с UI)
+    // MARK: - Chain creation (shared with the UI)
 
-    /// Новая цепочка. Полоса VIRTUAL, куда она пишет, становится стерео, хост включается.
+    /// New chain. The VIRTUAL strip it writes to becomes stereo, and the host is turned on.
     @discardableResult
     public static func createChain(host: AudioHost, mixer: MixerState, name: String, inputs: [Int], outputs: [Int]) -> UUID {
         let id = host.addChain(name: name, inputs: inputs, outputs: outputs)
@@ -37,7 +37,7 @@ public final class HostToolbox {
         return id
     }
 
-    /// Переводит цепочку на другую пару выходов. Полоса новой пары становится стерео.
+    /// Moves a chain to another output pair. The new pair's strip becomes stereo.
     public static func moveChain(host: AudioHost, mixer: MixerState, id: UUID, outputs: [Int]) {
         host.updateChain(id) { $0.outputs = outputs }
         makeStereo(host: host, mixer: mixer, outputs: outputs)
@@ -49,23 +49,23 @@ public final class HostToolbox {
         mixer.set("/devices/0/inputs/\(strip)/Stereo", .bool(true))
     }
 
-    /// Полоса микшера, в которую приходит канал выхода устройства (VIRTUAL 3 → полоса «VIRTUAL 3»).
+    /// The mixer strip that receives a device output channel (VIRTUAL 3 → the "VIRTUAL 3" strip).
     public static func mixerStrip(forOutput channel: Int, host: AudioHost, mixer: MixerState) -> Int? {
         guard let device = host.device ?? AudioDevices.apollo(), device.outputChannels.indices.contains(channel) else { return nil }
         let name = device.outputChannels[channel]
         return mixer.childIndices(of: "/devices/0/inputs").first { mixer.string("/devices/0/inputs/\($0)/Name") == name }
     }
 
-    /// Слышен ли выход цепочки в микшере. `false` — полоса VIRTUAL есть, но Engine её выключил
-    /// (на Twin X VIRTUAL-каналы делят ресурсы с Channel DSP Pairing). `nil` — полосы нет совсем
-    /// (например, выход MON или HP).
+    /// Whether the chain output is audible in the mixer. `false` — the VIRTUAL strip exists but the Engine switched it off
+    /// (on Twin X the VIRTUAL channels share resources with Channel DSP Pairing). `nil` — there is no strip at all
+    /// (for example the MON or HP output).
     public static func outputActive(_ outputs: [Int], host: AudioHost, mixer: MixerState) -> Bool? {
         guard let first = outputs.first, let strip = mixerStrip(forOutput: first, host: host, mixer: mixer) else { return nil }
         return mixer.bool("/devices/0/inputs/\(strip)/Active")
     }
 
-    /// Пары VIRTUAL (номер левого канала выхода), чья полоса в микшере включена и которые не заняты
-    /// другими цепочками.
+    /// VIRTUAL pairs (number of the left output channel) whose mixer strip is enabled and which aren't taken
+    /// by other chains.
     public static func activeFreeVirtualPairs(host: AudioHost, mixer: MixerState, excluding chainID: UUID? = nil) -> [Int] {
         guard let device = host.device ?? AudioDevices.apollo() else { return [] }
         let used = Set(host.chains.filter { $0.id != chainID }.flatMap(\.outputs))
@@ -78,23 +78,23 @@ public final class HostToolbox {
         }
     }
 
-    /// Подсказка, если выход цепочки в микшере не слышен.
-    public static let inactiveOutputHint = "Полоса этой пары VIRTUAL выключена в Apollo, обработанный звук в микшер не попадает. Включи VIRTUAL-каналы: UAD Console → Settings → Hardware → Channel DSP Pairing → VIRTUAL CHANNELS — или перенеси цепочку на включённую пару."
+    /// Hint for when the chain output isn't audible in the mixer.
+    public static let inactiveOutputHint = "The strip for this VIRTUAL pair is switched off in Apollo, so the processed sound doesn't reach the mixer. Enable the VIRTUAL channels: UAD Console → Settings → Hardware → Channel DSP Pairing → VIRTUAL CHANNELS — or move the chain to an enabled pair."
 
-    /// «MIC/LINE/HIZ 1» → «ANALOG 1»: так вход называется в микшере.
+    /// "MIC/LINE/HIZ 1" → "ANALOG 1": that's what the input is called in the mixer.
     public static func shortName(_ channel: String) -> String {
         if channel.hasPrefix("MIC/LINE"), let number = channel.split(separator: " ").last { return "ANALOG \(number)" }
         return channel
     }
 
-    // MARK: - Список инструментов
+    // MARK: - Tool list
 
     func tools() -> [MCPTool] {
         [
             MCPTool(
                 name: "get_cpu_chains",
-                title: "CPU-цепочки",
-                description: "Цепочки сторонних плагинов (Audio Units) на процессоре Mac: вход Apollo → плагины → пара VIRTUAL, которая приходит в микшер своей полосой. Плюс состояние хоста: enabled — хост включён, running — вход Apollo открыт и звук идёт (вход открывается, только пока есть плагин не в байпасе), буфер, загрузка, задержка, входы и выходы устройства.",
+                title: "CPU chains",
+                description: "Chains of third-party plugins (Audio Units) on the Mac's CPU: Apollo input → plugins → a VIRTUAL pair that arrives in the mixer as its own strip. Also the host state: enabled — the host is on, running — the Apollo input is open and sound is flowing (the input opens only while there is a non-bypassed plugin), buffer, load, latency, device inputs and outputs.",
                 inputSchema: Schema.object([:]),
                 readOnly: true
             ) { [unowned self] _, client in
@@ -103,38 +103,38 @@ public final class HostToolbox {
             },
             MCPTool(
                 name: "create_cpu_chain",
-                title: "Новая CPU-цепочка",
-                description: "Создаёт цепочку для сторонних плагинов и запускает хост. input — вход Apollo (\"ANALOG 1\", \"MIC/LINE 2\", \"S/PDIF L\"…). Выход — свободная пара VIRTUAL (или output). Сухой сигнал входа в микшере остаётся: если нужен только обработанный, приглуши полосу входа через set_channel.",
+                title: "New CPU chain",
+                description: "Creates a chain for third-party plugins and starts the host. input — an Apollo input (\"ANALOG 1\", \"MIC/LINE 2\", \"S/PDIF L\"…). The output is a free VIRTUAL pair (or output). The dry input signal stays in the mixer: if you want only the processed one, mute the input strip via set_channel.",
                 inputSchema: Schema.object([
-                    "input": Schema.string("Вход Apollo: ANALOG 1, ANALOG 2, S/PDIF L, AUX1 L…"),
-                    "stereo": Schema.bool("Брать два соседних входа (input и следующий)"),
-                    "output": Schema.string("Левый канал выхода: VIRTUAL 1, VIRTUAL 3. По умолчанию — первая свободная пара VIRTUAL"),
-                    "name": Schema.string("Имя цепочки; по умолчанию имя входа"),
+                    "input": Schema.string("Apollo input: ANALOG 1, ANALOG 2, S/PDIF L, AUX1 L…"),
+                    "stereo": Schema.bool("Take two adjacent inputs (input and the next one)"),
+                    "output": Schema.string("Left output channel: VIRTUAL 1, VIRTUAL 3. Defaults to the first free VIRTUAL pair"),
+                    "name": Schema.string("Chain name; defaults to the input name"),
                 ], required: ["input"]),
                 readOnly: false
             ) { [unowned self] args, client in try await self.createChain(args, client: client) },
             MCPTool(
                 name: "remove_cpu_chain",
-                title: "Удалить CPU-цепочку",
-                description: "Удаляет цепочку вместе с её плагинами и их настройками.",
+                title: "Delete CPU chain",
+                description: "Deletes the chain together with its plugins and their settings.",
                 inputSchema: Schema.object(["chain": Self.chainSchema], required: ["chain"]),
                 readOnly: false
             ) { [unowned self] args, client in
                 let chain = try self.chain(args)
-                return try self.perform(tool: "remove_cpu_chain", summary: "CPU \(chain.name): удалить цепочку", chain: chain.id, client: client) {
+                return try self.perform(tool: "remove_cpu_chain", summary: "CPU \(chain.name): delete the chain", chain: chain.id, client: client) {
                     self.host.removeChain(chain.id)
                     return ["removed": .string(chain.name)]
                 }
             },
             MCPTool(
                 name: "set_cpu_chain",
-                title: "CPU-цепочка: вкл и уровень",
-                description: "enabled — пропускать ли звук через цепочку; gain_db — выходной уровень цепочки (−60…+12 dB); output — перенести на другую пару (левый канал: VIRTUAL 1, VIRTUAL 3). Выход должен быть включённой полосой микшера (output_active в get_cpu_chains).",
+                title: "CPU chain: on/off and level",
+                description: "enabled — whether sound passes through the chain; gain_db — the chain's output level (−60…+12 dB); output — move to another pair (left channel: VIRTUAL 1, VIRTUAL 3). The output must be an enabled mixer strip (output_active in get_cpu_chains).",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
-                    "enabled": Schema.bool("Цепочка работает"),
-                    "gain_db": Schema.number("Выходной уровень, dB"),
-                    "output": Schema.string("Левый канал новой пары выходов: VIRTUAL 1, VIRTUAL 3"),
+                    "enabled": Schema.bool("The chain is active"),
+                    "gain_db": Schema.number("Output level, dB"),
+                    "output": Schema.string("Left channel of the new output pair: VIRTUAL 1, VIRTUAL 3"),
                 ], required: ["chain"]),
                 readOnly: false
             ) { [unowned self] args, client in
@@ -142,22 +142,22 @@ public final class HostToolbox {
                 var parts: [String] = []
                 let enabled = args["enabled"]?.boolValue
                 let gain = args["gain_db"]?.doubleValue.map { min(12, max(-60, $0)) }
-                if let enabled { parts.append(enabled ? "вкл" : "выкл") }
-                if let gain { parts.append("уровень \(MixerToolbox.db(gain))") }
+                if let enabled { parts.append(enabled ? "on" : "off") }
+                if let gain { parts.append("level \(MixerToolbox.db(gain))") }
                 var newOutputs: [Int]?
                 if let name = args["output"]?.stringValue {
                     guard let device = self.host.device ?? AudioDevices.apollo(),
                           let index = Self.channelIndex(name, in: device.outputChannels), index + 1 < device.outputChannels.count else {
-                        throw ToolError("Выход «\(name)» не найден.")
+                        throw ToolError("Output “\(name)” not found.")
                     }
                     let outputs = [index, index + 1]
                     if let clash = self.host.chains.first(where: { $0.id != chain.id && !Set($0.outputs).isDisjoint(with: outputs) }) {
-                        throw ToolError("Выход \(device.outputChannels[index]) уже занят цепочкой «\(clash.name)».")
+                        throw ToolError("Output \(device.outputChannels[index]) is already used by the chain “\(clash.name)”.")
                     }
                     newOutputs = outputs
-                    parts.append("выход \(self.host.channelLabel(outputs, output: true))")
+                    parts.append("output \(self.host.channelLabel(outputs, output: true))")
                 }
-                guard !parts.isEmpty else { throw ToolError("Нечего менять: передай enabled, gain_db или output.") }
+                guard !parts.isEmpty else { throw ToolError("Nothing to change: pass enabled, gain_db or output.") }
                 return try self.perform(tool: "set_cpu_chain", summary: "CPU \(chain.name): " + parts.joined(separator: ", "), chain: chain.id, client: client) {
                     self.host.updateChain(chain.id) { config in
                         if let enabled { config.enabled = enabled }
@@ -173,11 +173,11 @@ public final class HostToolbox {
             },
             MCPTool(
                 name: "list_cpu_plugins",
-                title: "Плагины для CPU",
-                description: "Audio Units-эффекты, которые можно поставить в CPU-цепочку (UAD сюда не входят — для них слоты Apollo).",
+                title: "Plugins for the CPU",
+                description: "Audio Units effects that can be put into a CPU chain (UAD is not included — it has the Apollo slots).",
                 inputSchema: Schema.object([
-                    "query": Schema.string("Поиск по названию, вендору, категории"),
-                    "limit": Schema.number("Сколько вернуть, по умолчанию 50"),
+                    "query": Schema.string("Search by name, vendor, category"),
+                    "limit": Schema.number("How many to return, 50 by default"),
                 ]),
                 readOnly: true
             ) { [unowned self] args, client in
@@ -193,36 +193,36 @@ public final class HostToolbox {
             },
             MCPTool(
                 name: "add_cpu_plugin",
-                title: "Поставить плагин в CPU-цепочку",
-                description: "Ставит Audio Unit в цепочку: в конец или на position (1 — первым). plugin — имя из list_cpu_plugins, можно с вендором.",
+                title: "Add a plugin to a CPU chain",
+                description: "Puts an Audio Unit into the chain: at the end or at position (1 — first). plugin — a name from list_cpu_plugins, optionally with the vendor.",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
-                    "plugin": Schema.string("Имя плагина, например \"TONE3000\" или \"FabFilter: Pro-Q 4\""),
-                    "position": Schema.number("Место в цепочке, с 1"),
+                    "plugin": Schema.string("Plugin name, e.g. \"TONE3000\" or \"FabFilter: Pro-Q 4\""),
+                    "position": Schema.number("Position in the chain, starting at 1"),
                 ], required: ["chain", "plugin"]),
                 readOnly: false
             ) { [unowned self] args, client in try await self.addPlugin(args, client: client) },
             MCPTool(
                 name: "remove_cpu_plugin",
-                title: "Убрать плагин из CPU-цепочки",
-                description: "Убирает плагин из цепочки. plugin — id из get_cpu_chains или имя.",
+                title: "Remove a plugin from a CPU chain",
+                description: "Removes the plugin from the chain. plugin — an id from get_cpu_chains or a name.",
                 inputSchema: Schema.object(["chain": Self.chainSchema, "plugin": Self.pluginSchema], required: ["chain", "plugin"]),
                 readOnly: false
             ) { [unowned self] args, client in
                 let (chain, slot) = try self.plugin(args)
-                return try self.perform(tool: "remove_cpu_plugin", summary: "CPU \(chain.name): убрать \(slot.name)", chain: chain.id, client: client) {
+                return try self.perform(tool: "remove_cpu_plugin", summary: "CPU \(chain.name): remove \(slot.name)", chain: chain.id, client: client) {
                     self.host.removePlugin(slot.id)
                     return ["removed": .string(slot.name)]
                 }
             },
             MCPTool(
                 name: "get_cpu_plugin",
-                title: "Параметры CPU-плагина",
-                description: "Параметры Audio Unit: id, имя, значение в его единицах, диапазон, единицы, варианты для ступенчатых. Многие плагины показывают тут не всё — остальное только в их окне.",
+                title: "CPU plugin parameters",
+                description: "Audio Unit parameters: id, name, value in its units, range, units, options for stepped ones. Many plugins don't expose everything here — the rest is only in their window.",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
                     "plugin": Self.pluginSchema,
-                    "query": Schema.string("Только параметры, в имени которых есть это"),
+                    "query": Schema.string("Only parameters whose name contains this"),
                 ], required: ["chain", "plugin"]),
                 readOnly: true
             ) { [unowned self] args, client in
@@ -240,12 +240,12 @@ public final class HostToolbox {
             },
             MCPTool(
                 name: "set_cpu_plugin",
-                title: "CPU-плагин: обход и параметры",
-                description: "bypass — обход плагина. parameters — {id или имя параметра: значение}; число — в единицах параметра (как value в get_cpu_plugin), текст — вариант ступенчатого.",
+                title: "CPU plugin: bypass and parameters",
+                description: "bypass — bypass the plugin. parameters — {parameter id or name: value}; a number is in the parameter's units (as value in get_cpu_plugin), text is an option of a stepped parameter.",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
                     "plugin": Self.pluginSchema,
-                    "bypass": Schema.bool("Обход плагина"),
+                    "bypass": Schema.bool("Bypass the plugin"),
                     "parameters": .object([
                         "type": .string("object"),
                         "additionalProperties": .object(["type": .array([.string("number"), .string("string")])]),
@@ -255,15 +255,15 @@ public final class HostToolbox {
             ) { [unowned self] args, client in try self.setPlugin(args, client: client) },
             MCPTool(
                 name: "open_cpu_plugin_window",
-                title: "Показать CPU-плагин",
-                description: "Открывает у пользователя родное окно стороннего плагина.",
+                title: "Show CPU plugin",
+                description: "Opens the native window of a third-party plugin for the user.",
                 inputSchema: Schema.object(["chain": Self.chainSchema, "plugin": Self.pluginSchema], required: ["chain", "plugin"]),
                 readOnly: true
             ) { [unowned self] args, client in
                 self.agent.noteRead(client: client)
                 let (chain, slot) = try self.plugin(args)
                 _ = try self.unit(slot)
-                guard let open = self.openPluginWindow else { throw ToolError("Окна плагинов недоступны.") }
+                guard let open = self.openPluginWindow else { throw ToolError("Plugin windows are unavailable.") }
                 open(slot.id)
                 return .object(["ok": .bool(true), "opened": .string("\(chain.name) · \(slot.name)")])
             },
@@ -272,15 +272,15 @@ public final class HostToolbox {
 
     static let chainSchema: JSONValue = .object([
         "type": .string("string"),
-        "description": .string("Имя цепочки из get_cpu_chains (например \"ANALOG 1\") или её id"),
+        "description": .string("Chain name from get_cpu_chains (e.g. \"ANALOG 1\") or its id"),
     ])
 
     static let pluginSchema: JSONValue = .object([
         "type": .array([.string("string"), .string("integer")]),
-        "description": .string("Плагин в цепочке: id, имя или номер (с 1)"),
+        "description": .string("Plugin in the chain: id, name or number (starting at 1)"),
     ])
 
-    // MARK: - Снимок
+    // MARK: - Snapshot
 
     func snapshot() -> JSONValue {
         let device = host.device ?? AudioDevices.apollo()
@@ -325,41 +325,41 @@ public final class HostToolbox {
         return .object(result)
     }
 
-    // MARK: - Действия
+    // MARK: - Actions
 
     private func createChain(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
-        guard let device = host.device ?? AudioDevices.apollo() else { throw ToolError("Apollo не найден среди аудиоустройств.") }
-        guard let inputName = args["input"]?.stringValue else { throw ToolError("Нужен input") }
+        guard let device = host.device ?? AudioDevices.apollo() else { throw ToolError("Apollo was not found among the audio devices.") }
+        guard let inputName = args["input"]?.stringValue else { throw ToolError("input is required") }
         guard let input = Self.channelIndex(inputName, in: device.inputChannels) else {
-            throw ToolError("Вход «\(inputName)» не найден. Входы: " + device.inputChannels.map(Self.shortName).joined(separator: ", "))
+            throw ToolError("Input “\(inputName)” not found. Inputs: " + device.inputChannels.map(Self.shortName).joined(separator: ", "))
         }
         let stereo = args["stereo"]?.boolValue ?? false
-        if stereo, input + 1 >= device.inputChannels.count { throw ToolError("Для стерео нужен вход с соседом справа.") }
+        if stereo, input + 1 >= device.inputChannels.count { throw ToolError("Stereo needs an input with a neighbor on the right.") }
         let inputs = stereo ? [input, input + 1] : [input]
 
         let output: Int
         if let name = args["output"]?.stringValue {
             guard let index = Self.channelIndex(name, in: device.outputChannels), index + 1 < device.outputChannels.count else {
-                throw ToolError("Выход «\(name)» не найден. Выходы: " + device.outputChannels.joined(separator: ", "))
+                throw ToolError("Output “\(name)” not found. Outputs: " + device.outputChannels.joined(separator: ", "))
             }
             output = index
         } else {
-            // Сначала пара, чья полоса в микшере включена: в выключенную звук уйдёт в никуда.
+            // First a pair whose mixer strip is enabled: sound sent to a disabled one goes nowhere.
             let used = Set(host.chains.flatMap(\.outputs))
             let virtual = device.outputChannels.indices.filter { device.outputChannels[$0].hasPrefix("VIRTUAL") }
             let free = stride(from: virtual.first ?? 0, through: (virtual.last ?? 0) - 1, by: 2)
                 .filter { virtual.contains($0) && !used.contains($0) && !used.contains($0 + 1) }
             guard let pick = Self.activeFreeVirtualPairs(host: host, mixer: mixer).first ?? free.first else {
-                throw ToolError("Свободных пар VIRTUAL нет: укажи output или удали цепочку.")
+                throw ToolError("There are no free VIRTUAL pairs: specify output or delete a chain.")
             }
             output = pick
         }
         let outputs = [output, output + 1]
         if let clash = host.chains.first(where: { !Set($0.outputs).isDisjoint(with: outputs) }) {
-            throw ToolError("Выход \(device.outputChannels[output]) уже занят цепочкой «\(clash.name)».")
+            throw ToolError("Output \(device.outputChannels[output]) is already used by the chain “\(clash.name)”.")
         }
         let name = args["name"]?.stringValue ?? Self.shortName(device.inputChannels[input])
-        let summary = "CPU: новая цепочка \(name) (\(Self.shortName(device.inputChannels[input])) → \(device.outputChannels[output])/\(device.outputChannels[output + 1]))"
+        let summary = "CPU: new chain \(name) (\(Self.shortName(device.inputChannels[input])) → \(device.outputChannels[output])/\(device.outputChannels[output + 1]))"
         if let refusal = agent.writeRefusal() {
             agent.record(AgentAction(client: client, tool: "create_cpu_chain", summary: summary, outcome: .refused(refusal)))
             throw ToolError(refusal)
@@ -367,32 +367,32 @@ public final class HostToolbox {
         let id = Self.createChain(host: host, mixer: mixer, name: name, inputs: inputs, outputs: outputs)
         agent.record(AgentAction(client: client, tool: "create_cpu_chain", summary: summary), paths: [Self.touchPath(id)])
         var result: [String: JSONValue] = ["ok": .bool(true), "id": .string(id.uuidString), "name": .string(name),
-                                           "mixer_strip": .string("VIRTUAL — полоса \(device.outputChannels[output]) в микшере")]
+                                           "mixer_strip": .string("VIRTUAL — strip \(device.outputChannels[output]) in the mixer")]
         if Self.outputActive(outputs, host: host, mixer: mixer) == false { result["warning"] = .string(Self.inactiveOutputHint) }
         return .object(result)
     }
 
     private func addPlugin(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
         let chain = try chain(args)
-        guard let query = args["plugin"]?.stringValue, !query.isEmpty else { throw ToolError("Нужен plugin") }
+        guard let query = args["plugin"]?.stringValue, !query.isEmpty else { throw ToolError("plugin is required") }
         guard let entry = findEffect(query) else {
             let close = effects(query).prefix(8).map { "\($0.vendor): \($0.name)" }
-            throw ToolError("Плагин «\(query)» не найден среди AU-эффектов." + (close.isEmpty ? "" : " Похожие: " + close.joined(separator: ", ")))
+            throw ToolError("Plugin “\(query)” not found among the AU effects." + (close.isEmpty ? "" : " Similar: " + close.joined(separator: ", ")))
         }
         let position = args["position"]?.doubleValue.map { max(0, Int($0) - 1) }
-        let summary = "CPU \(chain.name): поставить \(entry.name)"
+        let summary = "CPU \(chain.name): add \(entry.name)"
         if let refusal = agent.writeRefusal() {
             agent.record(AgentAction(client: client, tool: "add_cpu_plugin", summary: summary, outcome: .refused(refusal)))
             throw ToolError(refusal)
         }
         guard let id = await host.addPlugin(entry, to: chain.id, at: position) else {
-            let reason = host.pluginErrors[chain.id] ?? "не удалось"
+            let reason = host.pluginErrors[chain.id] ?? "failed"
             agent.record(AgentAction(client: client, tool: "add_cpu_plugin", summary: summary, outcome: .failed(reason)))
             throw ToolError(reason)
         }
         if let error = host.pluginErrors[id] {
             agent.record(AgentAction(client: client, tool: "add_cpu_plugin", summary: summary, outcome: .failed(error)), paths: [Self.touchPath(chain.id)])
-            throw ToolError("\(entry.name) добавлен, но не загрузился: \(error)")
+            throw ToolError("\(entry.name) was added but failed to load: \(error)")
         }
         agent.record(AgentAction(client: client, tool: "add_cpu_plugin", summary: summary), paths: [Self.touchPath(chain.id)])
         return .object(["ok": .bool(true), "id": .string(id.uuidString), "plugin": .string(entry.name), "loaded": .bool(host.unit(for: id) != nil)])
@@ -403,7 +403,7 @@ public final class HostToolbox {
         var labels: [String] = []
         var apply: [() -> Void] = []
         if let bypass = args["bypass"]?.boolValue {
-            labels.append(bypass ? "обход" : "в работе")
+            labels.append(bypass ? "bypassed" : "active")
             apply.append { self.host.setBypass(slot.id, bypass) }
         }
         if case .object(let requested)? = args["parameters"], !requested.isEmpty {
@@ -411,14 +411,14 @@ public final class HostToolbox {
             let all = Self.parameters(unit)
             for (key, raw) in requested.sorted(by: { $0.key < $1.key }) {
                 guard let parameter = Self.findParameter(key, in: all) else {
-                    throw ToolError("У \(slot.name) нет параметра «\(key)». Смотри get_cpu_plugin.")
+                    throw ToolError("\(slot.name) has no parameter “\(key)”. See get_cpu_plugin.")
                 }
                 let value = try Self.value(raw, for: parameter)
                 labels.append("\(parameter.displayName) = \(Self.render(value, parameter))")
                 apply.append { parameter.setValue(value, originator: nil) }
             }
         }
-        guard !apply.isEmpty else { throw ToolError("Нечего менять: передай bypass или parameters.") }
+        guard !apply.isEmpty else { throw ToolError("Nothing to change: pass bypass or parameters.") }
         return try perform(tool: "set_cpu_plugin", summary: "CPU \(chain.name) · \(slot.name): " + labels.joined(separator: ", "), chain: chain.id, client: client) {
             for step in apply { step() }
             self.host.captureStates()
@@ -442,23 +442,23 @@ public final class HostToolbox {
         }
     }
 
-    // MARK: - Разбор аргументов
+    // MARK: - Argument parsing
 
     func chain(_ args: [String: JSONValue]) throws -> HostChainConfig {
-        guard let text = args["chain"]?.stringValue?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { throw ToolError("Нужен chain") }
+        guard let text = args["chain"]?.stringValue?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { throw ToolError("chain is required") }
         if let id = UUID(uuidString: text), let chain = host.chain(id) { return chain }
         let lowered = text.lowercased()
         if let chain = host.chains.first(where: { $0.name.lowercased() == lowered }) { return chain }
         let names = host.chains.map(\.name)
-        throw ToolError("Цепочка «\(text)» не найдена. " + (names.isEmpty ? "Цепочек нет: создай через create_cpu_chain." : "Цепочки: " + names.joined(separator: ", ")))
+        throw ToolError("Chain “\(text)” not found. " + (names.isEmpty ? "There are no chains: create one with create_cpu_chain." : "Chains: " + names.joined(separator: ", ")))
     }
 
     func plugin(_ args: [String: JSONValue]) throws -> (HostChainConfig, HostPluginSlot) {
         let chain = try chain(args)
-        guard let raw = args["plugin"] else { throw ToolError("Нужен plugin") }
+        guard let raw = args["plugin"] else { throw ToolError("plugin is required") }
         if let number = raw.doubleValue {
             let index = Int(number) - 1
-            guard chain.plugins.indices.contains(index) else { throw ToolError("В цепочке \(chain.name) нет плагина №\(Int(number)).") }
+            guard chain.plugins.indices.contains(index) else { throw ToolError("Chain \(chain.name) has no plugin #\(Int(number)).") }
             return (chain, chain.plugins[index])
         }
         let text = (raw.stringValue ?? "").trimmingCharacters(in: .whitespaces)
@@ -468,12 +468,12 @@ public final class HostToolbox {
         if let slot = chain.plugins.first(where: { $0.name.lowercased() == lowered }) ?? chain.plugins.first(where: { $0.name.lowercased().contains(lowered) }) {
             return (chain, slot)
         }
-        throw ToolError("В цепочке \(chain.name) нет «\(text)». Плагины: " + chain.plugins.map(\.name).joined(separator: ", "))
+        throw ToolError("Chain \(chain.name) has no “\(text)”. Plugins: " + chain.plugins.map(\.name).joined(separator: ", "))
     }
 
     private func unit(_ slot: HostPluginSlot) throws -> AVAudioUnit {
         guard let unit = host.unit(for: slot.id) else {
-            throw ToolError(host.pluginErrors[slot.id].map { "\(slot.name) не загружен: \($0)" } ?? "\(slot.name) не загружен: хост выключен.")
+            throw ToolError(host.pluginErrors[slot.id].map { "\(slot.name) is not loaded: \($0)" } ?? "\(slot.name) is not loaded: the host is off.")
         }
         return unit
     }
@@ -496,7 +496,7 @@ public final class HostToolbox {
             ?? channels.firstIndex { $0.lowercased().replacingOccurrences(of: " ", with: "") == wanted.replacingOccurrences(of: " ", with: "") }
     }
 
-    // MARK: - Параметры AU
+    // MARK: - AU parameters
 
     static func parameters(_ unit: AVAudioUnit) -> [AUParameter] {
         unit.auAudioUnit.parameterTree?.allParameters ?? []
@@ -521,10 +521,10 @@ public final class HostToolbox {
             }
             if let number = Double(text) { return min(parameter.maxValue, max(parameter.minValue, AUValue(number))) }
             if let strings = parameter.valueStrings {
-                throw ToolError("\(parameter.displayName): нет варианта «\(text)». Есть: " + strings.joined(separator: ", "))
+                throw ToolError("\(parameter.displayName): no option “\(text)”. Options: " + strings.joined(separator: ", "))
             }
         }
-        throw ToolError("\(parameter.displayName): нужно число \(parameter.minValue)…\(parameter.maxValue)")
+        throw ToolError("\(parameter.displayName): a number \(parameter.minValue)…\(parameter.maxValue) is required")
     }
 
     static func describe(_ parameter: AUParameter) -> JSONValue {

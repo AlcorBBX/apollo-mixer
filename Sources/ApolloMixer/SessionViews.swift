@@ -3,7 +3,7 @@ import ApolloMixerKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Сессии: открыть, сохранить
+// MARK: - Sessions: open, save
 
 extension AppModel {
     static var sessionType: UTType { UTType(filenameExtension: MixerSnapshot.fileExtension) ?? .json }
@@ -14,9 +14,9 @@ extension AppModel {
 
     func saveSessionAs() {
         let panel = NSSavePanel()
-        panel.title = "Сохранить сессию"
+        panel.title = String(localized: "Save Session")
         panel.allowedContentTypes = [Self.sessionType]
-        panel.nameFieldStringValue = sessions.currentURL?.deletingPathExtension().lastPathComponent ?? "Сессия"
+        panel.nameFieldStringValue = sessions.currentURL?.deletingPathExtension().lastPathComponent ?? String(localized: "Session")
         panel.directoryURL = sessions.currentURL?.deletingLastPathComponent() ?? sessions.sessionsDirectory
         try? FileManager.default.createDirectory(at: sessions.sessionsDirectory, withIntermediateDirectories: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -27,13 +27,13 @@ extension AppModel {
         do {
             try sessions.save(to: url)
         } catch {
-            Self.showError("Сессия не сохранилась", error)
+            Self.showError(String(localized: "Session could not be saved"), error)
         }
     }
 
     func openSession() {
         let panel = NSOpenPanel()
-        panel.title = "Открыть сессию"
+        panel.title = String(localized: "Open Session")
         panel.allowedContentTypes = [Self.sessionType, .json]
         panel.directoryURL = sessions.currentURL?.deletingLastPathComponent() ?? sessions.sessionsDirectory
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -45,18 +45,18 @@ extension AppModel {
         do {
             snapshot = try sessions.read(url)
         } catch {
-            Self.showError("Не удалось открыть сессию", error)
+            Self.showError(String(localized: "Could not open the session"), error)
             return
         }
         let device = mixer.string("/devices/0/DeviceName")
         if let saved = snapshot.device, let device, saved != device {
-            guard Self.confirm("Сессия сохранена на \(saved)", "Сейчас подключён \(device). Применится только то, что совпадает по каналам.", action: "Загрузить") else { return }
+            guard Self.confirm(String(localized: "Session was saved on \(saved)"), String(localized: "\(device) is connected now. Only what matches by channel will be applied."), action: String(localized: "Load")) else { return }
         }
         let allowPhantom = confirmPhantom(sessions.phantomChannels(in: snapshot.values))
         let report = await sessions.load(snapshot, url: url, allowPhantom: allowPhantom)
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         if !report.isClean {
-            Self.showMessage("Сессия загружена не целиком", report.summary)
+            Self.showMessage(String(localized: "Session was not fully loaded"), report.summary)
         }
     }
 
@@ -71,18 +71,18 @@ extension AppModel {
         recallScene(sessions.scenes[number - 1].id)
     }
 
-    /// 48V при загрузке включается только с согласия человека.
+    /// 48V is only enabled on load with the person's consent.
     func confirmPhantom(_ channels: [String]) -> Bool {
         guard !channels.isEmpty else { return false }
-        return Self.confirm("Включить 48V на \(channels.joined(separator: ", "))?",
-                            "Так было в сохранённом состоянии. Ленточные и некоторые динамические микрофоны можно повредить. "
-                                + "«Без 48V» загрузит всё остальное.",
-                            action: "Включить", cancel: "Без 48V")
+        return Self.confirm(String(localized: "Enable 48V on \(channels.joined(separator: ", "))?"),
+                            String(localized: "This is how it was in the saved state. Ribbon and some dynamic microphones can be damaged. ")
+                                + String(localized: "“Without 48V” will load everything else."),
+                            action: String(localized: "Enable"), cancel: String(localized: "Without 48V"))
     }
 
-    // MARK: - Отмена
+    // MARK: - Undo
 
-    /// ⌘Z: в текстовом поле — его отмена, иначе история микшера.
+    /// ⌘Z: in a text field — its own undo, otherwise the mixer history.
     func undo() {
         if forwardToText("undo:") { return }
         Task { await mixer.undo() }
@@ -98,7 +98,7 @@ extension AppModel {
         return NSApp.sendAction(Selector(action), to: nil, from: nil)
     }
 
-    // MARK: - Диалоги
+    // MARK: - Dialogs
 
     static func promptName(_ title: String, initial: String = "", info: String? = nil) -> String? {
         let alert = NSAlert()
@@ -107,15 +107,15 @@ extension AppModel {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = initial
         alert.accessoryView = field
-        alert.addButton(withTitle: "Сохранить")
-        alert.addButton(withTitle: "Отмена")
+        alert.addButton(withTitle: String(localized: "Save"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
     }
 
-    static func confirm(_ title: String, _ info: String, action: String, cancel: String = "Отмена") -> Bool {
+    static func confirm(_ title: String, _ info: String, action: String, cancel: String = String(localized: "Cancel")) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = info
@@ -137,7 +137,7 @@ extension AppModel {
     }
 }
 
-// MARK: - Строка статуса: сессия, сцены, A/B
+// MARK: - Status row: session, scenes, A/B
 
 struct SessionChip: View {
     @Environment(AppModel.self) private var app
@@ -160,7 +160,7 @@ struct SessionChip: View {
                 .background(Capsule().fill(Theme.well))
             }
             .buttonStyle(.plain)
-            .help(sessions.lastMessage ?? "Сессии и сцены")
+            .help(sessions.lastMessage ?? String(localized: "Sessions and scenes"))
             .popover(isPresented: $showScenes, arrowEdge: .bottom) { ScenesPanel() }
 
             Button { Task { await sessions.toggleAB() } } label: {
@@ -172,14 +172,14 @@ struct SessionChip: View {
             }
             .buttonStyle(.plain)
             .disabled(sessions.busy)
-            .help("A/B: сравнить два варианта микса (⌘B)")
+            .help("A/B: compare two mix variants (⌘B)")
         }
     }
 
     private var title: String {
         let sessions = app.sessions
         if let id = sessions.activeScene, let scene = sessions.scenes.first(where: { $0.id == id }) { return scene.name }
-        return sessions.currentURL?.deletingPathExtension().lastPathComponent ?? "Сцены"
+        return sessions.currentURL?.deletingPathExtension().lastPathComponent ?? String(localized: "Scenes")
     }
 
     private func abLabel(_ text: String, _ active: Bool) -> some View {
@@ -191,7 +191,7 @@ struct SessionChip: View {
     }
 }
 
-/// Список сцен: вызов кликом, обновление, переименование, удаление.
+/// Scene list: recall by click, update, rename, delete.
 struct ScenesPanel: View {
     @Environment(AppModel.self) private var app
     @State private var newName = ""
@@ -200,19 +200,19 @@ struct ScenesPanel: View {
         let sessions = app.sessions
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Сцены").font(.headline)
+                Text("Scenes").font(.headline)
                 Spacer()
-                Button("Открыть…") { app.openSession() }
-                Button("Сохранить…") { app.saveSessionAs() }
+                Button("Open…") { app.openSession() }
+                Button("Save…") { app.saveSessionAs() }
             }
             .controlSize(.small)
             if let url = sessions.currentURL {
-                Text("Сессия: \(url.lastPathComponent)")
+                Text("Session: \(url.lastPathComponent)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             if sessions.scenes.isEmpty {
-                Text("Сцена — снимок микса (без CPU-цепочек). Вызывается кликом или ⌘1…⌘9; применяется только разница.")
+                Text("A scene is a snapshot of the mix (without CPU chains). Recall it with a click or ⌘1…⌘9; only the difference is applied.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -233,12 +233,12 @@ struct ScenesPanel: View {
                     .buttonStyle(.plain)
                     .disabled(sessions.busy)
                     Menu {
-                        Button("Обновить текущим миксом") { sessions.updateScene(scene.id) }
-                        Button("Переименовать…") {
-                            if let name = AppModel.promptName("Имя сцены", initial: scene.name) { sessions.renameScene(scene.id, to: name) }
+                        Button("Update with the current mix") { sessions.updateScene(scene.id) }
+                        Button("Rename…") {
+                            if let name = AppModel.promptName(String(localized: "Scene name"), initial: scene.name) { sessions.renameScene(scene.id, to: name) }
                         }
                         Divider()
-                        Button("Удалить", role: .destructive) { sessions.deleteScene(scene.id) }
+                        Button("Delete", role: .destructive) { sessions.deleteScene(scene.id) }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -248,17 +248,17 @@ struct ScenesPanel: View {
             }
             Divider()
             HStack {
-                TextField("Новая сцена", text: $newName)
+                TextField("New scene", text: $newName)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(addScene)
-                Button("Запомнить", action: addScene)
+                Button("Remember", action: addScene)
                     .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             HStack {
-                Text("A/B: сейчас \(sessions.activeSlot.rawValue)")
+                Text("A/B: now \(sessions.activeSlot.rawValue)")
                 Spacer()
-                Button("Копировать в \(sessions.activeSlot == .a ? "B" : "A")") { sessions.copyToOtherSlot() }
-                Button("Переключить") { Task { await sessions.toggleAB() } }
+                Button("Copy to \(sessions.activeSlot == .a ? "B" : "A")") { sessions.copyToOtherSlot() }
+                Button("Switch") { Task { await sessions.toggleAB() } }
                     .disabled(sessions.busy)
             }
             .controlSize(.small)
@@ -281,7 +281,7 @@ struct ScenesPanel: View {
     }
 }
 
-// MARK: - Пресеты полосы (контекстное меню имени полосы)
+// MARK: - Strip presets (context menu of the strip name)
 
 struct StripPresetMenu: View {
     @Environment(AppModel.self) private var app
@@ -291,13 +291,13 @@ struct StripPresetMenu: View {
         let sessions = app.sessions
         let _ = sessions.presetsRevision
         let presets = sessions.stripPresets()
-        Button("Сохранить пресет полосы…") {
-            guard let name = AppModel.promptName("Пресет полосы \(app.mixer.inputName(index))",
-                                                 info: "Преамп, Unison и вставки с параметрами. Фейдер, pan и посылы не входят.") else { return }
-            do { _ = try sessions.saveStripPreset(name, channel: index) } catch { AppModel.showError("Пресет не сохранился", error) }
+        Button("Save Strip Preset…") {
+            guard let name = AppModel.promptName(String(localized: "Strip preset \(app.mixer.inputName(index))"),
+                                                 info: String(localized: "Preamp, Unison and inserts with their parameters. Fader, pan and sends are not included.")) else { return }
+            do { _ = try sessions.saveStripPreset(name, channel: index) } catch { AppModel.showError(String(localized: "Preset could not be saved"), error) }
         }
-        Menu("Применить пресет") {
-            if presets.isEmpty { Text("Пресетов пока нет") }
+        Menu("Apply Preset") {
+            if presets.isEmpty { Text("No presets yet") }
             ForEach(presets) { preset in
                 Button(presetTitle(preset)) {
                     Task { await sessions.applyStripPreset(preset, channel: index) }
@@ -305,7 +305,7 @@ struct StripPresetMenu: View {
             }
         }
         .disabled(presets.isEmpty)
-        Menu("Удалить пресет") {
+        Menu("Delete Preset") {
             ForEach(presets) { preset in
                 Button(preset.name, role: .destructive) { sessions.deleteStripPreset(preset.name) }
             }
@@ -319,7 +319,7 @@ struct StripPresetMenu: View {
     }
 }
 
-// MARK: - Пресеты плагина (шапка окна плагина)
+// MARK: - Plugin presets (header of the plugin window)
 
 struct PluginPresetMenu: View {
     @Environment(AppModel.self) private var app
@@ -334,26 +334,26 @@ struct PluginPresetMenu: View {
             ForEach(presets) { preset in
                 Button(preset.name) {
                     Task {
-                        do { try await sessions.applyPluginPreset(preset, effect: effectPath) } catch { AppModel.showError("Пресет не применён", error) }
+                        do { try await sessions.applyPluginPreset(preset, effect: effectPath) } catch { AppModel.showError(String(localized: "Preset was not applied"), error) }
                     }
                 }
             }
             if !presets.isEmpty { Divider() }
-            Button("Сохранить пресет…") {
-                guard let name = AppModel.promptName("Пресет \(PresetStore.displayName(engineName))") else { return }
-                do { _ = try sessions.savePluginPreset(name, effect: effectPath) } catch { AppModel.showError("Пресет не сохранился", error) }
+            Button("Save Preset…") {
+                guard let name = AppModel.promptName(String(localized: "Preset \(PresetStore.displayName(engineName))")) else { return }
+                do { _ = try sessions.savePluginPreset(name, effect: effectPath) } catch { AppModel.showError(String(localized: "Preset could not be saved"), error) }
             }
             if !presets.isEmpty {
-                Menu("Удалить") {
+                Menu("Delete") {
                     ForEach(presets) { preset in
                         Button(preset.name, role: .destructive) { sessions.deletePluginPreset(preset.name, plugin: engineName) }
                     }
                 }
             }
         } label: {
-            Label("Пресеты", systemImage: "list.star")
+            Label("Presets", systemImage: "list.star")
         }
         .fixedSize()
-        .help("Пресеты \(PresetStore.displayName(engineName)): хранятся в ~/Library/Application Support/ApolloMixer/Presets")
+        .help("Presets for \(PresetStore.displayName(engineName)): stored in ~/Library/Application Support/ApolloMixer/Presets")
     }
 }

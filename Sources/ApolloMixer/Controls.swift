@@ -14,7 +14,7 @@ enum Theme {
     static let power = Color(red: 0.35, green: 0.78, blue: 0.95)
 }
 
-/// Не даёт ручке слать больше ~25 команд в секунду. Последнее значение уходит всегда.
+/// Keeps the knob from sending more than ~25 commands per second. The last value always goes out.
 @MainActor
 final class SendThrottle {
     private var last = Date.distantPast
@@ -54,14 +54,14 @@ struct ChipToggle: View {
     }
 }
 
-/// Поворотная ручка: значение 0…1, вертикальное перетаскивание, двойной клик — `resetValue`.
+/// Rotary knob: value 0…1, vertical drag, double-click — `resetValue`.
 struct Knob: View {
     let value: Double
     var size: CGFloat = 44
     var tint: Color = Theme.accent
     var bipolar = false
     var resetValue: Double?
-    /// Начало и конец жеста: для параметров плагина это SetTouch true/false.
+    /// Start and end of a gesture: for plugin parameters this is SetTouch true/false.
     var onBegin: (() -> Void)?
     var onEnd: (() -> Void)?
     let onChange: (Double) -> Void
@@ -106,7 +106,7 @@ struct Knob: View {
                     if throttle.allow() { onChange(next) }
                 }
                 .onEnded { drag in
-                    // ⌥-клик без движения — сброс к умолчанию (⌥ с движением — точная подстройка).
+                    // ⌥-click without movement resets to default (⌥ with movement is fine adjustment).
                     if let resetValue, isOptionClick(drag) {
                         onChange(resetValue)
                     } else if let local {
@@ -138,7 +138,7 @@ struct Knob: View {
     }
 }
 
-/// Вертикальный фейдер 0…1.
+/// Vertical fader 0…1.
 struct VerticalFader: View {
     let value: Double
     var resetValue: Double?
@@ -166,7 +166,7 @@ struct VerticalFader: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    // Относительное перемещение, как в Console: клик не двигает фейдер, Option — точная подстройка.
+                    // Relative movement, as in Console: a click doesn't move the fader, Option is fine adjustment.
                     .onChanged { drag in
                         let start = dragStart ?? value
                         if dragStart == nil { dragStart = start }
@@ -193,7 +193,7 @@ struct VerticalFader: View {
     }
 }
 
-/// Столбик метра: уровень, удерживаемый пик и Clip. Диапазон метров Engine: −77…0 dBFS.
+/// Meter bar: level, held peak and Clip. Engine meter range: −77…0 dBFS.
 struct MeterBar: View {
     @Environment(MixerState.self) private var mixer
     let meterPath: String
@@ -239,18 +239,18 @@ struct MeterBar: View {
     }
 }
 
-/// Клик с ⌥ без перетаскивания.
+/// Click with ⌥ without dragging.
 @MainActor
 func isOptionClick(_ drag: DragGesture.Value) -> Bool {
     NSEvent.modifierFlags.contains(.option) && abs(drag.translation.width) < 2 && abs(drag.translation.height) < 2
 }
 
-/// Подпись значения, которую можно отредактировать: двойной клик или ⌘-клик → поле ввода,
-/// Return — записать, Esc — отменить. `parse` получает число, введённое пользователем.
+/// An editable value label: double-click or ⌘-click → input field,
+/// Return commits, Esc cancels. `parse` receives the number the user typed.
 struct EditableValue: View {
     let text: String
     var font: Font = .system(size: 11, weight: .medium).monospacedDigit()
-    var help = "Двойной клик или ⌘-клик — ввести значение"
+    var help = String(localized: "Double-click or ⌘-click to enter a value")
     let commit: (Double) -> Void
 
     @State private var editing = false
@@ -292,7 +292,7 @@ struct EditableValue: View {
     }
 }
 
-/// «−12,5», «-12.5 dB», «+3», «-inf» → число. «-inf» — минимум (−1000, вызывающий ограничит диапазоном).
+/// "−12,5", "-12.5 dB", "+3", "-inf" → number. "-inf" is the minimum (−1000; the caller will clamp it to the range).
 func parseNumber(_ text: String) -> Double? {
     var cleaned = text.lowercased()
         .replacingOccurrences(of: "−", with: "-")

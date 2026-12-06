@@ -1,21 +1,21 @@
 import Foundation
 import Observation
 
-/// Цвет полосы. В Engine поля для цвета нет, поэтому цвета хранятся у нас:
-/// `~/Library/Application Support/ApolloMixer/strips.json`, ключ — путь полосы в Engine.
+/// Strip color. The Engine has no color field, so colors are stored by us:
+/// `~/Library/Application Support/ApolloMixer/strips.json`, the key is the strip's Engine path.
 public enum StripColor: String, CaseIterable, Codable, Sendable {
     case red, orange, yellow, green, teal, blue, purple, pink
 
     public var title: String {
         switch self {
-        case .red: "Красный"
-        case .orange: "Оранжевый"
-        case .yellow: "Жёлтый"
-        case .green: "Зелёный"
-        case .teal: "Бирюзовый"
-        case .blue: "Синий"
-        case .purple: "Фиолетовый"
-        case .pink: "Розовый"
+        case .red: String(localized: "Red")
+        case .orange: String(localized: "Orange")
+        case .yellow: String(localized: "Yellow")
+        case .green: String(localized: "Green")
+        case .teal: String(localized: "Teal")
+        case .blue: String(localized: "Blue")
+        case .purple: String(localized: "Purple")
+        case .pink: String(localized: "Pink")
         }
     }
 }
@@ -26,7 +26,7 @@ public final class StripLooks {
     public private(set) var colors: [String: StripColor] = [:]
     @ObservationIgnored private let fileURL: URL?
 
-    /// `fileURL == nil` — только в памяти (тесты).
+    /// `fileURL == nil` — in memory only (tests).
     public init(fileURL: URL? = StripLooks.defaultURL) {
         self.fileURL = fileURL
         guard let fileURL, let data = try? Data(contentsOf: fileURL),
@@ -59,7 +59,7 @@ public final class StripLooks {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(Stored(colors: colors)).write(to: fileURL, options: .atomic)
         } catch {
-            // Цвет — удобство: не сохранился, значит после перезапуска полоса будет без цвета.
+            // Color is a convenience: if it wasn't saved, the strip simply has no color after a restart.
         }
     }
 }

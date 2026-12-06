@@ -1,8 +1,8 @@
 import ApolloMixerKit
 import SwiftUI
 
-/// Своя панель UAD-плагина: органы прибора, сопоставленные с параметрами по именам (`PluginPanels`).
-/// Параметры, которых нет на панели, — сеткой под ней.
+/// A UAD plugin's own panel: the device's controls mapped to parameters by name (`PluginPanels`).
+/// Parameters that aren't on the panel are shown as a grid below it.
 struct PluginPanelView: View {
     let binding: PanelBinding
     let parameters: [PluginParameter]
@@ -36,7 +36,7 @@ struct PluginPanelView: View {
                     .tracking(2)
                     .foregroundStyle(tint)
             }
-            // Секции в ряд, что не влезло по ширине — на следующую строку.
+            // Sections in a row; whatever doesn't fit by width goes to the next line.
             FlowLayout(spacing: 10) {
                 ForEach(binding.sections) { section in
                     PanelSectionView(section: section, byIndex: byIndex, tint: tint)
@@ -58,7 +58,7 @@ struct PluginPanelView: View {
         if !rest.isEmpty {
             let groups = ParameterGrouping.group(rest.map { ($0.index, $0.name) })
             VStack(alignment: .leading, spacing: 10) {
-                SectionLabel(text: "ЕЩЁ ПАРАМЕТРЫ")
+                SectionLabel(text: String(localized: "MORE PARAMETERS"))
                 ForEach(groups) { group in
                     VStack(alignment: .leading, spacing: 6) {
                         if !group.title.isEmpty {
@@ -78,7 +78,7 @@ struct PluginPanelView: View {
     }
 }
 
-/// Раскладка «строками»: элементы слева направо, перенос на новую строку по ширине.
+/// "Rows" layout: items left to right, wrapping to a new line by width.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 
@@ -143,7 +143,7 @@ private struct PanelSectionView: View {
     }
 }
 
-/// Один орган панели. Вид зависит от параметра: плавный — ручка, ступенчатый — кнопки или меню.
+/// A single panel control. Its look depends on the parameter: continuous — a knob, stepped — buttons or a menu.
 struct PanelControlView: View {
     @Environment(AppModel.self) private var app
     let item: PanelBinding.Item
@@ -186,7 +186,7 @@ struct PanelControlView: View {
                 mixer.setParameterValue(parameter.path, normalized: value)
             }
             .frame(width: 70, height: size)
-            .help("Тяните вверх/вниз, ⌥ — точнее")
+            .help("Drag up/down, ⌥ for finer control")
         } else if choices.count == 2, item.style != .buttons {
             let on = current == 1
             ChipToggle(title: choices[current], isOn: on, tint: tint) {
@@ -194,7 +194,7 @@ struct PanelControlView: View {
             }
             .frame(width: 80)
         } else if item.style == .buttons || choices.count <= 5 {
-            // Ряд кнопок, как переключатели на приборе; больше пяти — в две строки.
+            // A row of buttons, like the switches on a device; more than five go on two rows.
             let columns = Array(repeating: GridItem(.fixed(48), spacing: 4), count: min(choices.count, choices.count > 5 ? 4 : 5))
             LazyVGrid(columns: columns, spacing: 4) {
                 ForEach(Array(choices.enumerated()), id: \.offset) { choice in

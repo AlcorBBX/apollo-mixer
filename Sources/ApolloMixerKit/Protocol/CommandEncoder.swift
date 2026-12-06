@@ -8,12 +8,12 @@ public enum MixerVerb: String, Sendable, Equatable {
     case post
 }
 
-/// Текстовая команда Console → Engine.
+/// A text command Console → Engine.
 ///
-/// Без значения: `verb SP path ["?" query] SP NUL` (так Console шлёт `get` / `subscribe`).
-/// Со значением: `verb SP path ["?" query] SP value NUL` (так Console шлёт `set` и `post`).
-/// Значение — JSON-текст: `true`, `0.5`, `"Mic"`, `{"path":...}`.
-/// `func_id` добавляется только если его передал вызывающий код.
+/// Without a value: `verb SP path ["?" query] SP NUL` (this is how Console sends `get` / `subscribe`).
+/// With a value: `verb SP path ["?" query] SP value NUL` (this is how Console sends `set` and `post`).
+/// The value is JSON text: `true`, `0.5`, `"Mic"`, `{"path":...}`.
+/// `func_id` is added only if the calling code passed it.
 public struct MixerCommand: Sendable, Equatable {
     public var verb: MixerVerb
     public var path: String
@@ -27,7 +27,7 @@ public struct MixerCommand: Sendable, Equatable {
         self.value = value
     }
 
-    /// Порядок ключей query как у Console: `context_type` раньше `func_id`.
+    /// Query key order as in Console: `context_type` before `func_id`.
     public func encodedLine() -> String {
         var line = "\(verb.rawValue) \(path)"
         if !query.isEmpty {
