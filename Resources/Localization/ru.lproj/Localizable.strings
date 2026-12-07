@@ -421,3 +421,23 @@
 "Language" = "Язык";
 "Interface language" = "Язык интерфейса";
 "Restart the app to apply the language." = "Перезапустите приложение, чтобы применить язык.";
+
+/* MIDI chains */
+"Left is MIDI activity (note velocity), right is the output" = "Слева — активность MIDI (сила нажатия), справа — выход";
+"Key → sound latency: buffers, output driver and plugins" = "Задержка клавиша → звук: буферы, драйвер выхода и плагины";
+"All MIDI devices" = "Все MIDI-устройства";
+"Channel" = "Канал";
+"All channels" = "Все каналы";
+"Channel %lld" = "Канал %lld";
+"MIDI source of the chain: the device and the channel" = "MIDI-источник цепочки: устройство и канал";
+"The MIDI device isn't connected" = "MIDI-устройство не подключено";
+"INSTRUMENT" = "ИНСТРУМЕНТ";
+"Audio Units instruments and effects: %lld. Put the instrument first." = "Audio Units-инструменты и эффекты: %lld. Инструмент ставь первым.";
+"Apollo input" = "Вход Apollo";
+"MIDI instrument" = "MIDI-инструмент";
+"A MIDI keyboard connected to the Mac plays an Audio Units instrument on the CPU; its sound comes back on a VIRTUAL channel — in the mixer it is a separate strip. The Apollo input and the microphone aren't used." = "MIDI-клавиатура, подключённая к Mac, играет на Audio Units-инструменте на процессоре; его звук возвращается на VIRTUAL-канал — в микшере это отдельная полоса. Вход Apollo и микрофон не используются.";
+"MIDI device" = "MIDI-устройство";
+"No MIDI devices found. Connect the keyboard to the Mac by USB (or through a USB-MIDI adapter); it will appear here." = "MIDI-устройства не найдены. Подключи клавиатуру к Mac по USB (или через USB-MIDI переходник) — она появится здесь.";
+"MIDI is unavailable: %@" = "MIDI недоступен: %@";
+"All MIDI" = "Весь MIDI";
+"%@ · ch %lld" = "%@ · кан. %lld";

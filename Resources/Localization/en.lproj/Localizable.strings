@@ -371,3 +371,23 @@
 "Language" = "Language";
 "Interface language" = "Interface language";
 "Restart the app to apply the language." = "Restart the app to apply the language.";
+
+/* MIDI chains */
+"Left is MIDI activity (note velocity), right is the output" = "Left is MIDI activity (note velocity), right is the output";
+"Key → sound latency: buffers, output driver and plugins" = "Key → sound latency: buffers, output driver and plugins";
+"All MIDI devices" = "All MIDI devices";
+"Channel" = "Channel";
+"All channels" = "All channels";
+"Channel %lld" = "Channel %lld";
+"MIDI source of the chain: the device and the channel" = "MIDI source of the chain: the device and the channel";
+"The MIDI device isn't connected" = "The MIDI device isn't connected";
+"INSTRUMENT" = "INSTRUMENT";
+"Audio Units instruments and effects: %lld. Put the instrument first." = "Audio Units instruments and effects: %lld. Put the instrument first.";
+"Apollo input" = "Apollo input";
+"MIDI instrument" = "MIDI instrument";
+"A MIDI keyboard connected to the Mac plays an Audio Units instrument on the CPU; its sound comes back on a VIRTUAL channel — in the mixer it is a separate strip. The Apollo input and the microphone aren't used." = "A MIDI keyboard connected to the Mac plays an Audio Units instrument on the CPU; its sound comes back on a VIRTUAL channel — in the mixer it is a separate strip. The Apollo input and the microphone aren't used.";
+"MIDI device" = "MIDI device";
+"No MIDI devices found. Connect the keyboard to the Mac by USB (or through a USB-MIDI adapter); it will appear here." = "No MIDI devices found. Connect the keyboard to the Mac by USB (or through a USB-MIDI adapter); it will appear here.";
+"MIDI is unavailable: %@" = "MIDI is unavailable: %@";
+"All MIDI" = "All MIDI";
+"%@ · ch %lld" = "%@ · ch %lld";

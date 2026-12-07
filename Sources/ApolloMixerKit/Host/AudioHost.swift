@@ -16,19 +16,29 @@ public struct HostPluginSlot: Codable, Identifiable, Equatable, Sendable {
     public var componentDescription: AudioComponentDescription {
         AudioComponentDescription(componentType: codes[0], componentSubType: codes[1], componentManufacturer: codes[2], componentFlags: 0, componentFlagsMask: 0)
     }
+
+    /// An instrument or a MIDI-controlled effect: it gets the chain's MIDI.
+    public var acceptsMIDI: Bool {
+        codes.first == kAudioUnitType_MusicDevice || codes.first == kAudioUnitType_MusicEffect
+    }
 }
 
-/// Processing chain on the CPU: Apollo input channels → plugins → Apollo output channels.
+/// Processing chain on the CPU: Apollo input channels (or MIDI) → plugins → Apollo output channels.
 public struct HostChainConfig: Codable, Identifiable, Equatable, Sendable {
     public var id = UUID()
     public var name: String
-    /// Device input channels, zero-based (0 = MIC/LINE/HIZ 1). One is mono, two is stereo.
+    /// Device input channels, zero-based (0 = MIC/LINE/HIZ 1). One is mono, two is stereo. Empty for a MIDI chain.
     public var inputs: [Int]
+    /// MIDI chain: the source is a MIDI device, the first plugin is an instrument, the Apollo input isn't used.
+    /// `nil` — an audio chain fed by `inputs`.
+    public var midi: HostMIDISource?
     /// Device output channels, zero-based (4, 5 = VIRTUAL 1, 2).
     public var outputs: [Int]
     public var plugins: [HostPluginSlot] = []
     public var enabled = true
     public var gainDB: Double = 0
+
+    public var isMIDI: Bool { midi != nil }
 }
 
 public struct HostSettings: Codable, Equatable, Sendable {
@@ -59,8 +69,10 @@ public final class AudioHost {
     public private(set) var loading: Set<UUID> = []
     public private(set) var load: Double = 0
     public private(set) var overloads = 0
-    /// Chain peaks [input, output], linear 0…1.
+    /// Chain peaks [input, output], linear 0…1. For a MIDI chain the input is the note-on velocity.
     public private(set) var peaks: [UUID: [Float]] = [:]
+    /// Connected MIDI sources; filled while the host has a MIDI chain.
+    public private(set) var midiSources: [MIDISourceInfo] = []
 
     @ObservationIgnored private var io: HALIO?
     @ObservationIgnored private var units: [UUID: AVAudioUnit] = [:]
@@ -72,6 +84,9 @@ public final class AudioHost {
     @ObservationIgnored private var closeTask: Task<Void, Never>?
     /// The input is being opened right now (waiting for the access reply or AUHAL).
     @ObservationIgnored private var opening = false
+    @ObservationIgnored private var midiInput: MIDIInput?
+    /// MIDI queue for each MIDI chain. Lives as long as the chain: graphs and routes hold references to it.
+    @ObservationIgnored private var midiRings: [UUID: MIDIRing] = [:]
     @ObservationIgnored private let storeURL: URL
 
     public init(storeURL: URL = AudioHost.defaultStoreURL) {
@@ -92,13 +107,20 @@ public final class AudioHost {
     /// The host is on (the switch). The input may still be closed if there is nothing to process.
     public var isEnabled: Bool { settings.running }
 
-    /// Whether the Apollo input is needed now: there is an enabled chain with at least one non-bypassed plugin.
+    /// Whether the Apollo input is needed now: there is an enabled audio chain with at least one non-bypassed plugin.
     /// Empty chains and chains where everything is bypassed don't change the sound, so we don't hold
-    /// the input (and with it the microphone access).
+    /// the input (and with it the microphone access). MIDI chains don't need the input.
     public var needsInput: Bool {
-        settings.running && settings.chains.contains { chain in
-            chain.enabled && chain.plugins.contains { !$0.bypass && units[$0.id] != nil }
-        }
+        settings.chains.contains { !$0.isMIDI && isActive($0) }
+    }
+
+    /// Whether the device needs to be open at all: input for audio chains, output only for MIDI chains.
+    public var needsDevice: Bool {
+        settings.chains.contains { isActive($0) }
+    }
+
+    private func isActive(_ chain: HostChainConfig) -> Bool {
+        settings.running && chain.enabled && chain.plugins.contains { !$0.bypass && units[$0.id] != nil }
     }
 
     /// How long to wait before closing the input once it's no longer needed: a quick bypass back and forth
@@ -123,7 +145,11 @@ public final class AudioHost {
     /// Chain latency "input → output" in milliseconds: driver, two buffers, plugins.
     public func latencyMS(_ chainID: UUID) -> Double? {
         guard let device, let chain = chain(chainID) else { return nil }
-        let frames = Double(device.inputLatency + device.outputLatency + 2 * max(settings.bufferFrames, device.bufferFrames))
+        let buffer = max(settings.bufferFrames, device.bufferFrames)
+        // A MIDI chain has no audio input: MIDI arrives at the next cycle, then one output buffer and the driver.
+        let frames = chain.isMIDI
+            ? Double(device.outputLatency + 2 * buffer)
+            : Double(device.inputLatency + device.outputLatency + 2 * buffer)
         let plugins = chain.plugins.filter { !$0.bypass }.compactMap { units[$0.id]?.auAudioUnit.latency }.reduce(0, +)
         return frames / max(device.sampleRate, 1) * 1000 + plugins * 1000
     }
@@ -147,12 +173,14 @@ public final class AudioHost {
                 await instantiate(plugin)
             }
         }
+        updateMIDI()
         await updateInput()
     }
 
     public func stop(remember: Bool = true) {
         captureStates()
         closeInput()
+        stopMIDI()
         state = .stopped
         if remember {
             settings.running = false
@@ -174,10 +202,22 @@ public final class AudioHost {
         return false
     }
 
-    /// Opens or closes the input according to `needsInput`. Call after any change to chains and bypass.
+    /// Opens or closes the device according to `needsDevice` and `needsInput`. Call after any change to chains and bypass.
     public func updateInput() async {
         guard isEnabled else { return }
-        if needsInput {
+        if needsDevice {
+            if let io, needsInput, !io.hasInput {
+                // An audio chain appeared while only the output was open: reopen with the input right away.
+                closeInput()
+                await openInput()
+                return
+            }
+            if let io, !needsInput, io.hasInput {
+                // Only MIDI chains are left: the input is released later, like a full close.
+                rebuild()
+                scheduleClose()
+                return
+            }
             closeTask?.cancel()
             closeTask = nil
             if io == nil { await openInput() } else { rebuild() }
@@ -197,16 +237,19 @@ public final class AudioHost {
             state = .failed(String(localized: "Apollo was not found among the audio devices"))
             return
         }
-        guard await Self.requestInputAccess() else {
-            state = .failed(String(localized: "No access to the inputs: System Settings → Privacy → Microphone → Apollo Mixer"))
-            return
+        let withInput = needsInput
+        if withInput {
+            guard await Self.requestInputAccess() else {
+                state = .failed(String(localized: "No access to the inputs: System Settings → Privacy → Microphone → Apollo Mixer"))
+                return
+            }
         }
         // While we waited for the reply, everything could have been turned off.
-        guard needsInput else {
-            state = .idle
+        guard needsDevice, io == nil else {
+            if io == nil { state = .idle }
             return
         }
-        let io = HALIO(device: apollo)
+        let io = HALIO(device: apollo, input: withInput && needsInput)
         do {
             try io.start(bufferFrames: settings.bufferFrames)
         } catch {
@@ -227,7 +270,14 @@ public final class AudioHost {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             self.closeTask = nil
-            guard !self.needsInput, self.io != nil else { return }
+            guard let io = self.io else { return }
+            if self.needsDevice {
+                // MIDI chains still play: keep only the output open, so the microphone is released.
+                guard io.hasInput, !self.needsInput else { return }
+                self.closeInput()
+                await self.openInput()
+                return
+            }
             self.captureStates()
             self.closeInput()
             if self.isEnabled { self.state = .idle }
@@ -258,8 +308,8 @@ public final class AudioHost {
     // MARK: - Chains
 
     @discardableResult
-    public func addChain(name: String, inputs: [Int], outputs: [Int]) -> UUID {
-        let chain = HostChainConfig(name: name, inputs: inputs, outputs: outputs)
+    public func addChain(name: String, inputs: [Int], outputs: [Int], midi: HostMIDISource? = nil) -> UUID {
+        let chain = HostChainConfig(name: name, inputs: midi == nil ? inputs : [], midi: midi, outputs: outputs)
         settings.chains.append(chain)
         changed()
         return chain.id
@@ -322,6 +372,9 @@ public final class AudioHost {
         for index in settings.chains.indices {
             if let slot = settings.chains[index].plugins.firstIndex(where: { $0.id == pluginID }) {
                 settings.chains[index].plugins[slot].bypass = bypass
+                // The instrument missed the note-offs while bypassed: silence hanging notes before it plays again.
+                let chain = settings.chains[index]
+                if !bypass, chain.plugins[slot].acceptsMIDI { midiRings[chain.id]?.pushPanic() }
             }
         }
         // Bypass is a flag the audio thread reads itself: the graph isn't rebuilt.
@@ -363,7 +416,7 @@ public final class AudioHost {
     public func restoreChains(_ target: [HostChainConfig]) async -> Int {
         captureStates()
         func layout(_ chains: [HostChainConfig]) -> [[String]] {
-            chains.map { [$0.id.uuidString, "\($0.inputs)", "\($0.outputs)"] + $0.plugins.map { "\($0.id)|\($0.codes)" } }
+            chains.map { [$0.id.uuidString, "\($0.inputs)", "\($0.outputs)", "\(String(describing: $0.midi))"] + $0.plugins.map { "\($0.id)|\($0.codes)" } }
         }
         var changes = 0
         if layout(settings.chains) == layout(target) {
@@ -409,6 +462,7 @@ public final class AudioHost {
             await start()
             return changes
         }
+        updateMIDI()
         rebuild()
         return changes
     }
@@ -474,6 +528,7 @@ public final class AudioHost {
 
     private func changed() {
         persist()
+        updateMIDI()
         rebuild()
         Task { await updateInput() }
     }
@@ -484,20 +539,82 @@ public final class AudioHost {
         var built: [RenderGraph.Chain] = []
         var map: [UUID: RenderGraph.Chain] = [:]
         for config in settings.chains where config.enabled {
+            let midi = config.isMIDI ? midiRings[config.id] : nil
             let stages: [RenderGraph.Stage] = config.plugins.compactMap { slot in
                 guard let unit = units[slot.id], let flag = bypassFlags[slot.id] else { return nil }
                 let au = unit.auAudioUnit
                 guard au.renderResourcesAllocated else { return nil }
                 let inputChannels = au.inputBusses.count > 0 ? Int(au.inputBusses[0].format.channelCount) : 0
                 let outputChannels = Int(au.outputBusses[0].format.channelCount)
-                return RenderGraph.Stage(unit: unit.audioUnit, hasInput: au.inputBusses.count > 0, inputChannels: max(1, inputChannels), outputChannels: max(1, min(2, outputChannels)), bypass: flag)
+                return RenderGraph.Stage(unit: unit.audioUnit, hasInput: au.inputBusses.count > 0, inputChannels: max(1, inputChannels), outputChannels: max(1, min(2, outputChannels)), bypass: flag, acceptsMIDI: slot.acceptsMIDI)
             }
-            let chain = RenderGraph.Chain(inputs: config.inputs, outputs: config.outputs, stages: stages, gain: Float(pow(10, config.gainDB / 20)))
+            let chain = RenderGraph.Chain(inputs: config.inputs, outputs: config.outputs, stages: stages, gain: Float(pow(10, config.gainDB / 20)), midi: midi)
             built.append(chain)
             map[config.id] = chain
         }
         graphChains = map
         io.setGraph(RenderGraph(chains: built))
+    }
+
+    // MARK: - MIDI
+
+    /// Starts CoreMIDI while the host is on and has a MIDI chain, and points the sources at the chains' queues.
+    private func updateMIDI() {
+        let midiChains = settings.chains.filter(\.isMIDI)
+        for chain in midiChains where midiRings[chain.id] == nil { midiRings[chain.id] = MIDIRing() }
+        // Queues of deleted chains: the old graph and routes hold their own references for ~2 s.
+        midiRings = midiRings.filter { id, _ in midiChains.contains { $0.id == id } }
+        guard isEnabled, !midiChains.isEmpty else {
+            stopMIDI()
+            return
+        }
+        if midiInput == nil {
+            do {
+                let input = try MIDIInput()
+                input.onSourcesChanged = { [weak self] in self?.refreshMIDIRoutes() }
+                midiInput = input
+            } catch {
+                state = .failed(String(localized: "MIDI is unavailable: \(String(describing: error))"))
+                return
+            }
+        }
+        refreshMIDIRoutes()
+    }
+
+    private func refreshMIDIRoutes() {
+        guard let midiInput else { return }
+        let sources = MIDIInput.sources()
+        midiSources = sources
+        let routes = settings.chains.compactMap { chain -> MIDIRoutes.Route? in
+            guard chain.enabled, let filter = chain.midi, let ring = midiRings[chain.id] else { return nil }
+            return MIDIRoutes.Route(filter: filter, device: MIDIInput.resolve(filter, in: sources), ring: ring)
+        }
+        midiInput.setRoutes(MIDIRoutes(routes))
+    }
+
+    private func stopMIDI() {
+        midiInput?.dispose()
+        midiInput = nil
+    }
+
+    /// Lists MIDI sources for the UI without starting the host's MIDI input.
+    public func refreshMIDISources() {
+        midiSources = MIDIInput.sources()
+    }
+
+    /// Whether the chain's MIDI device is connected now (`true` for "all devices").
+    public func midiSourceConnected(_ source: HostMIDISource) -> Bool {
+        guard source.device != nil else { return true }
+        let sources = midiSources.isEmpty ? MIDIInput.sources() : midiSources
+        guard let resolved = MIDIInput.resolve(source, in: sources) else { return true }
+        return sources.contains { $0.id == resolved }
+    }
+
+    /// "All MIDI · ch 1" — how the chain source is shown.
+    public func midiLabel(_ source: HostMIDISource) -> String {
+        let device = source.device == nil ? String(localized: "All MIDI") : (source.deviceName ?? "MIDI \(source.device ?? 0)")
+        guard let channel = source.channel else { return device }
+        return String(localized: "\(device) · ch \(channel)")
     }
 
     private func startMeters() {

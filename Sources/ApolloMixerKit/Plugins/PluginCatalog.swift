@@ -50,6 +50,10 @@ public struct PluginEntry: Identifiable, Sendable, Hashable, Codable {
         guard let type = componentCodes?.first else { return false }
         return type == kAudioUnitType_Effect || type == kAudioUnitType_MusicEffect
     }
+    /// For AU: an instrument (`aumu`), played by a MIDI chain.
+    public var isInstrument: Bool {
+        componentCodes?.first == kAudioUnitType_MusicDevice
+    }
     /// A ready-made search string: lowercase, without diacritics. Computed once at creation,
     /// otherwise every keystroke in the search re-joined and lowercased 1000+ strings.
     public private(set) var searchKey: String = ""

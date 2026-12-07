@@ -117,6 +117,32 @@ Apollo input (ANALOG 1…) → AUHAL input → AU chain → AUHAL output → VIR
 - Chain latency: the buffer (64 by default) ×2 + driver latencies + plugin latency; at 48 kHz/64 ≈ 5 ms.
 - Plugins that exist only as VST3/CLAP aren't supported yet (among those found: Sonnox VoxD Thicken/Widen).
 
+### MIDI chains (instruments)
+
+```
+MIDI keyboard → Mac (CoreMIDI) → AU instrument → AU effects → AUHAL output → VIRTUAL n/n+1 → the VIRTUAL strip in the mixer
+```
+
+- Apollo has no MIDI ports: the keyboard is connected to the Mac (USB, a USB-MIDI adapter or Bluetooth MIDI).
+- A chain with `HostChainConfig.midi` (`HostMIDISource`: the source's `kMIDIPropertyUniqueID` or all sources, plus
+  a channel or omni) has no audio inputs. The instrument (`aumu`) goes first; `aumf` effects get the MIDI too.
+  The source is found again by name if its unique ID changed.
+- `Host/MIDIInput.swift`: one CoreMIDI client and input port (MIDI 1.0 UMP) connected to every source, reconnected
+  on `msgSetupChanged`. `MIDIRoutes` spreads channel voice messages over the chains' `MIDIRing` queues and is swapped
+  by a pointer like the graph. The ring is written under `os_unfair_lock`; the audio thread only does `trylock`
+  and, if the lock is busy, takes the messages on the next cycle.
+- In `RenderGraph.process` the chain drains its queue and sends it to its MIDI stages with `MusicDeviceMIDIEvent`
+  (offset 0: up to one buffer of jitter) before `AudioUnitRender`. The input meter of a MIDI chain is the note-on velocity.
+- A bypassed instrument gets no messages; when it comes back, the queue gets sustain off + all notes off on all
+  16 channels so that notes released meanwhile don't hang.
+- A MIDI chain needs only the output: if no audio chain is active, AUHAL is opened with the input disabled
+  (`HALIO.hasInput`), and microphone access isn't asked for. When an audio chain becomes active, the device is
+  reopened with the input right away; when the last one goes away, the input is released after `closeDelay`.
+- Latency key → sound: two buffers + output driver latency + plugin latency (≈ 3 ms at 48 kHz/64).
+
+MCP for MIDI: `create_cpu_chain midi=<device|all> midi_channel=N`, `set_cpu_chain midi/midi_channel`,
+`list_cpu_plugins instruments=true`; `get_cpu_chains` lists `midi_sources`.
+
 MCP: `get_cpu_chains`, `create_cpu_chain`, `remove_cpu_chain`, `set_cpu_chain`, `list_cpu_plugins`, `add_cpu_plugin`,
 `remove_cpu_plugin`, `get_cpu_plugin`, `set_cpu_plugin` (parameters via `AUParameterTree`), `open_cpu_plugin_window`.
 

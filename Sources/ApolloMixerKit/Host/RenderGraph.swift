@@ -39,12 +39,15 @@ final class RenderGraph: @unchecked Sendable {
         let inputScratch = StereoBuffer()
         /// Bypass changes from the UI without rebuilding the graph.
         let bypass: UnsafeMutablePointer<Bool>
+        /// An instrument or MIDI-controlled effect: the chain's MIDI is sent to it before render.
+        let acceptsMIDI: Bool
 
-        init(unit: AudioUnit, hasInput: Bool, inputChannels: Int, outputChannels: Int, bypass: UnsafeMutablePointer<Bool>) {
+        init(unit: AudioUnit, hasInput: Bool, inputChannels: Int, outputChannels: Int, bypass: UnsafeMutablePointer<Bool>, acceptsMIDI: Bool = false) {
             self.unit = unit
             self.inputChannels = inputChannels
             self.outputChannels = outputChannels
             self.bypass = bypass
+            self.acceptsMIDI = acceptsMIDI
             let source = UnsafeMutablePointer<UnsafeMutablePointer<Float>?>.allocate(capacity: 2)
             source.initialize(repeating: nil, count: 2)
             self.source = source
@@ -82,6 +85,14 @@ final class RenderGraph: @unchecked Sendable {
             }
         }
 
+        /// Sends queued MIDI messages to the plugin; they take effect at the start of the next render.
+        func sendMIDI(_ words: UnsafeMutablePointer<MIDIWord>, count: Int) {
+            for index in 0..<count {
+                let word = words[index]
+                MusicDeviceMIDIEvent(unit, (word >> 16) & 0xFF, (word >> 8) & 0x7F, word & 0x7F, 0)
+            }
+        }
+
         /// A single plugin call: the input is taken from `source`, the output goes to `output`.
         func render(_ timestamp: UnsafePointer<AudioTimeStamp>, frames: Int) -> OSStatus {
             var flags = AudioUnitRenderActionFlags()
@@ -89,21 +100,25 @@ final class RenderGraph: @unchecked Sendable {
         }
     }
 
-    /// Chain: device input channels → plugins → device output channels.
+    /// Chain: device input channels (or MIDI) → plugins → device output channels.
     final class Chain: @unchecked Sendable {
         let inputs: [Int]
         let outputs: [Int]
         let stages: [Stage]
         let work = StereoBuffer()
         let gain: Float
+        /// MIDI chain: messages for its instruments. Its audio input is silence.
+        let midi: MIDIRing?
         /// Peaks for the UI: [input, output], written by the audio thread, read by a timer.
+        /// For a MIDI chain the input peak is the loudest note-on velocity (0…1): MIDI activity.
         let peaks = UnsafeMutablePointer<Float>.allocate(capacity: 2)
 
-        init(inputs: [Int], outputs: [Int], stages: [Stage], gain: Float) {
+        init(inputs: [Int], outputs: [Int], stages: [Stage], gain: Float, midi: MIDIRing? = nil) {
             self.inputs = inputs
             self.outputs = outputs
             self.stages = stages
             self.gain = gain
+            self.midi = midi
             peaks.initialize(repeating: 0, count: 2)
         }
 
@@ -134,9 +149,25 @@ final class RenderGraph: @unchecked Sendable {
                 left.update(repeating: 0, count: frames)
                 right.update(repeating: 0, count: frames)
             }
-            chain.peaks[0] = max(chain.peaks[0], Self.peak(left, frames))
+            var midiCount = 0
+            if let midi = chain.midi {
+                midiCount = midi.drain()
+                for index in 0..<midiCount {
+                    let word = midi.drained[index]
+                    // Note on with a non-zero velocity.
+                    if (word >> 20) & 0xF == 0x9, word & 0x7F > 0 {
+                        chain.peaks[0] = max(chain.peaks[0], Float(word & 0x7F) / 127)
+                    }
+                }
+            } else {
+                chain.peaks[0] = max(chain.peaks[0], Self.peak(left, frames))
+            }
 
             for stage in chain.stages where !stage.bypass.pointee {
+                // A bypassed instrument doesn't get the messages: AudioHost sends it "all notes off" when it comes back.
+                if midiCount > 0, stage.acceptsMIDI, let midi = chain.midi {
+                    stage.sendMIDI(midi.drained, count: midiCount)
+                }
                 stage.source[0] = left
                 stage.source[1] = stage.inputChannels > 1 ? right : left
                 for index in 0..<stage.outputChannels {
@@ -189,6 +220,8 @@ final class HALIO: @unchecked Sendable {
     private let inputList: UnsafeMutableAudioBufferListPointer
     private let inputStorage: [UnsafeMutablePointer<Float>]
     private var inputValid = false
+    /// Whether the device input is open. A chain fed by MIDI needs only the output, and then the microphone isn't touched.
+    let hasInput: Bool
     /// Current graph: the audio thread reads the pointer, the main thread swaps it.
     nonisolated(unsafe) private var graphPointer: UnsafeMutableRawPointer?
     /// Old graphs are kept while the audio thread might still read them.
@@ -200,8 +233,9 @@ final class HALIO: @unchecked Sendable {
     nonisolated(unsafe) var overloads = 0
     nonisolated(unsafe) var lastFrames = 0
 
-    init(device: AudioDeviceInfo) {
+    init(device: AudioDeviceInfo, input: Bool = true) {
         self.device = device
+        hasInput = input
         let count = device.inputChannels.count
         inputList = AudioBufferList.allocate(maximumBuffers: count)
         inputStorage = (0..<count).map { _ in
@@ -235,24 +269,29 @@ final class HALIO: @unchecked Sendable {
         self.unit = unit
 
         var one: UInt32 = 1
-        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, 4), "input")
+        var inputFlag: UInt32 = hasInput ? 1 : 0
+        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &inputFlag, 4), "input")
         try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &one, 4), "output")
         var deviceID = device.id
         try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &deviceID, UInt32(MemoryLayout<AudioObjectID>.size)), "device")
         AudioDevices.setBufferFrames(device.id, bufferFrames)
 
-        var inputFormat = Self.format(rate: device.sampleRate, channels: device.inputChannels.count)
-        try check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &inputFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)), "input format")
+        if hasInput {
+            var inputFormat = Self.format(rate: device.sampleRate, channels: device.inputChannels.count)
+            try check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &inputFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)), "input format")
+        }
         var outputFormat = Self.format(rate: device.sampleRate, channels: device.outputChannels.count)
         try check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &outputFormat, UInt32(MemoryLayout<AudioStreamBasicDescription>.size)), "output format")
         var maxFrames = UInt32(RenderGraph.maxFrames)
         AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, 4)
 
         let context = Unmanaged.passUnretained(self).toOpaque()
-        var inputCallback = AURenderCallbackStruct(inputProc: { refCon, flags, timestamp, bus, frames, _ in
-            Unmanaged<HALIO>.fromOpaque(refCon).takeUnretainedValue().captureInput(flags, timestamp, bus, frames)
-        }, inputProcRefCon: context)
-        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, &inputCallback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)), "input callback")
+        if hasInput {
+            var inputCallback = AURenderCallbackStruct(inputProc: { refCon, flags, timestamp, bus, frames, _ in
+                Unmanaged<HALIO>.fromOpaque(refCon).takeUnretainedValue().captureInput(flags, timestamp, bus, frames)
+            }, inputProcRefCon: context)
+            try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, &inputCallback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)), "input callback")
+        }
         var renderCallback = AURenderCallbackStruct(inputProc: { refCon, _, timestamp, _, frames, ioData in
             Unmanaged<HALIO>.fromOpaque(refCon).takeUnretainedValue().renderOutput(timestamp, frames, ioData)
         }, inputProcRefCon: context)

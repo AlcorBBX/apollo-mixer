@@ -30,8 +30,8 @@ public final class HostToolbox {
 
     /// New chain. The VIRTUAL strip it writes to becomes stereo, and the host is turned on.
     @discardableResult
-    public static func createChain(host: AudioHost, mixer: MixerState, name: String, inputs: [Int], outputs: [Int]) -> UUID {
-        let id = host.addChain(name: name, inputs: inputs, outputs: outputs)
+    public static func createChain(host: AudioHost, mixer: MixerState, name: String, inputs: [Int], outputs: [Int], midi: HostMIDISource? = nil) -> UUID {
+        let id = host.addChain(name: name, inputs: inputs, outputs: outputs, midi: midi)
         makeStereo(host: host, mixer: mixer, outputs: outputs)
         if !host.isEnabled { Task { await host.start() } }
         return id
@@ -94,7 +94,7 @@ public final class HostToolbox {
             MCPTool(
                 name: "get_cpu_chains",
                 title: "CPU chains",
-                description: "Chains of third-party plugins (Audio Units) on the Mac's CPU: Apollo input → plugins → a VIRTUAL pair that arrives in the mixer as its own strip. Also the host state: enabled — the host is on, running — the Apollo input is open and sound is flowing (the input opens only while there is a non-bypassed plugin), buffer, load, latency, device inputs and outputs.",
+                description: "Chains of third-party plugins (Audio Units) on the Mac's CPU: Apollo input (or a MIDI device for an instrument chain) → plugins → a VIRTUAL pair that arrives in the mixer as its own strip. Also the host state: enabled — the host is on, running — the device is open and sound is flowing (it opens only while there is a non-bypassed plugin; MIDI chains open only the output), buffer, load, latency, device inputs and outputs, connected MIDI sources.",
                 inputSchema: Schema.object([:]),
                 readOnly: true
             ) { [unowned self] _, client in
@@ -104,13 +104,15 @@ public final class HostToolbox {
             MCPTool(
                 name: "create_cpu_chain",
                 title: "New CPU chain",
-                description: "Creates a chain for third-party plugins and starts the host. input — an Apollo input (\"ANALOG 1\", \"MIC/LINE 2\", \"S/PDIF L\"…). The output is a free VIRTUAL pair (or output). The dry input signal stays in the mixer: if you want only the processed one, mute the input strip via set_channel.",
+                description: "Creates a chain for third-party plugins and starts the host. Either input — an Apollo input (\"ANALOG 1\", \"MIC/LINE 2\", \"S/PDIF L\"…) — or midi — a MIDI device connected to the Mac (a name from midi_sources in get_cpu_chains, or \"all\"): a MIDI chain plays an AU instrument (add it with add_cpu_plugin as the first plugin) and doesn't use the Apollo input. The output is a free VIRTUAL pair (or output). For an audio chain the dry input signal stays in the mixer: if you want only the processed one, mute the input strip via set_channel.",
                 inputSchema: Schema.object([
                     "input": Schema.string("Apollo input: ANALOG 1, ANALOG 2, S/PDIF L, AUX1 L…"),
                     "stereo": Schema.bool("Take two adjacent inputs (input and the next one)"),
+                    "midi": Schema.string("Instead of input: MIDI device name, or \"all\" for every connected device"),
+                    "midi_channel": Schema.number("MIDI channel 1…16; all channels by default"),
                     "output": Schema.string("Left output channel: VIRTUAL 1, VIRTUAL 3. Defaults to the first free VIRTUAL pair"),
-                    "name": Schema.string("Chain name; defaults to the input name"),
-                ], required: ["input"]),
+                    "name": Schema.string("Chain name; defaults to the input or MIDI device name"),
+                ]),
                 readOnly: false
             ) { [unowned self] args, client in try await self.createChain(args, client: client) },
             MCPTool(
@@ -129,12 +131,14 @@ public final class HostToolbox {
             MCPTool(
                 name: "set_cpu_chain",
                 title: "CPU chain: on/off and level",
-                description: "enabled — whether sound passes through the chain; gain_db — the chain's output level (−60…+12 dB); output — move to another pair (left channel: VIRTUAL 1, VIRTUAL 3). The output must be an enabled mixer strip (output_active in get_cpu_chains).",
+                description: "enabled — whether sound passes through the chain; gain_db — the chain's output level (−60…+12 dB); output — move to another pair (left channel: VIRTUAL 1, VIRTUAL 3). The output must be an enabled mixer strip (output_active in get_cpu_chains). For a MIDI chain: midi — another device (or \"all\"), midi_channel — 1…16, 0 for all.",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
                     "enabled": Schema.bool("The chain is active"),
                     "gain_db": Schema.number("Output level, dB"),
                     "output": Schema.string("Left channel of the new output pair: VIRTUAL 1, VIRTUAL 3"),
+                    "midi": Schema.string("MIDI chain only: device name or \"all\""),
+                    "midi_channel": Schema.number("MIDI chain only: channel 1…16, 0 for all"),
                 ], required: ["chain"]),
                 readOnly: false
             ) { [unowned self] args, client in
@@ -157,11 +161,26 @@ public final class HostToolbox {
                     newOutputs = outputs
                     parts.append("output \(self.host.channelLabel(outputs, output: true))")
                 }
-                guard !parts.isEmpty else { throw ToolError("Nothing to change: pass enabled, gain_db or output.") }
+                var newMIDI: HostMIDISource?
+                if args["midi"] != nil || args["midi_channel"] != nil {
+                    guard var midi = chain.midi else { throw ToolError("\(chain.name) is an audio chain: midi applies to MIDI chains only.") }
+                    if let name = args["midi"]?.stringValue {
+                        let device = try self.midiDevice(name)
+                        midi.device = device?.id
+                        midi.deviceName = device?.name
+                    }
+                    if let channel = args["midi_channel"]?.doubleValue {
+                        midi.channel = try Self.midiChannel(channel)
+                    }
+                    newMIDI = midi
+                    parts.append("MIDI \(self.host.midiLabel(midi))")
+                }
+                guard !parts.isEmpty else { throw ToolError("Nothing to change: pass enabled, gain_db, output, midi or midi_channel.") }
                 return try self.perform(tool: "set_cpu_chain", summary: "CPU \(chain.name): " + parts.joined(separator: ", "), chain: chain.id, client: client) {
                     self.host.updateChain(chain.id) { config in
                         if let enabled { config.enabled = enabled }
                         if let gain { config.gainDB = gain }
+                        if let newMIDI { config.midi = newMIDI }
                     }
                     if let newOutputs { Self.moveChain(host: self.host, mixer: self.mixer, id: chain.id, outputs: newOutputs) }
                     var result: [String: JSONValue] = [:]
@@ -174,27 +193,29 @@ public final class HostToolbox {
             MCPTool(
                 name: "list_cpu_plugins",
                 title: "Plugins for the CPU",
-                description: "Audio Units effects that can be put into a CPU chain (UAD is not included — it has the Apollo slots).",
+                description: "Audio Units effects that can be put into a CPU chain (UAD is not included — it has the Apollo slots). instruments: true adds AU instruments (for MIDI chains), listed first.",
                 inputSchema: Schema.object([
                     "query": Schema.string("Search by name, vendor, category"),
+                    "instruments": Schema.bool("Include instruments (for MIDI chains)"),
                     "limit": Schema.number("How many to return, 50 by default"),
                 ]),
                 readOnly: true
             ) { [unowned self] args, client in
                 self.agent.noteRead(client: client)
-                let found = self.effects(args["query"]?.stringValue ?? "")
+                let found = self.effects(args["query"]?.stringValue ?? "", instruments: args["instruments"]?.boolValue ?? false)
                 let limit = Int(args["limit"]?.doubleValue ?? 50)
                 return .object([
                     "total": .number(Double(found.count)),
                     "plugins": .array(found.prefix(max(1, limit)).map { entry in
-                        .object(["name": .string(entry.name), "vendor": .string(entry.vendor), "category": .string(entry.category ?? "")])
+                        .object(["name": .string(entry.name), "vendor": .string(entry.vendor), "category": .string(entry.category ?? ""),
+                                 "kind": .string(entry.isInstrument ? "instrument" : "effect")])
                     }),
                 ])
             },
             MCPTool(
                 name: "add_cpu_plugin",
                 title: "Add a plugin to a CPU chain",
-                description: "Puts an Audio Unit into the chain: at the end or at position (1 — first). plugin — a name from list_cpu_plugins, optionally with the vendor.",
+                description: "Puts an Audio Unit into the chain: at the end or at position (1 — first). plugin — a name from list_cpu_plugins, optionally with the vendor. A MIDI chain also takes instruments: put the instrument first, effects after it.",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
                     "plugin": Schema.string("Plugin name, e.g. \"TONE3000\" or \"FabFilter: Pro-Q 4\""),
@@ -296,11 +317,12 @@ public final class HostToolbox {
             result["device_inputs"] = .array(device.inputChannels.map { .string(Self.shortName($0)) })
             result["device_outputs"] = .array(device.outputChannels.map(JSONValue.string))
         }
+        result["midi_sources"] = .array(MIDIInput.sources().map { .string($0.name) })
         result["chains"] = .array(host.chains.map { chain in
             var item: [String: JSONValue] = [
                 "id": .string(chain.id.uuidString),
                 "name": .string(chain.name),
-                "input": .string(host.channelLabel(chain.inputs, output: false)),
+                "input": .string(chain.midi.map { "MIDI: " + host.midiLabel($0) } ?? host.channelLabel(chain.inputs, output: false)),
                 "output": .string(host.channelLabel(chain.outputs, output: true)),
                 "output_active": Self.outputActive(chain.outputs, host: host, mixer: mixer).map(JSONValue.bool) ?? .null,
                 "enabled": .bool(chain.enabled),
@@ -318,6 +340,14 @@ public final class HostToolbox {
                     return .object(plugin)
                 }),
             ]
+            if let midi = chain.midi {
+                var info: [String: JSONValue] = [
+                    "device": .string(midi.device == nil ? "all" : (midi.deviceName ?? "")),
+                    "connected": .bool(host.midiSourceConnected(midi)),
+                ]
+                info["channel"] = midi.channel.map { .number(Double($0)) } ?? .string("all")
+                item["midi"] = .object(info)
+            }
             if let latency = host.latencyMS(chain.id) { item["latency_ms"] = .number(Self.round(latency)) }
             if let peaks = host.peaks[chain.id] { item["peak_db"] = .array(peaks.map { .number(Self.round(Self.dB($0))) }) }
             return .object(item)
@@ -329,13 +359,27 @@ public final class HostToolbox {
 
     private func createChain(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
         guard let device = host.device ?? AudioDevices.apollo() else { throw ToolError("Apollo was not found among the audio devices.") }
-        guard let inputName = args["input"]?.stringValue else { throw ToolError("input is required") }
-        guard let input = Self.channelIndex(inputName, in: device.inputChannels) else {
-            throw ToolError("Input “\(inputName)” not found. Inputs: " + device.inputChannels.map(Self.shortName).joined(separator: ", "))
+        let inputName = args["input"]?.stringValue
+        let midiName = args["midi"]?.stringValue
+        guard (inputName == nil) != (midiName == nil) else { throw ToolError("Pass either input (an Apollo input) or midi (a MIDI device).") }
+        var inputs: [Int] = []
+        var midi: HostMIDISource?
+        let sourceLabel: String
+        if let midiName {
+            let source = try midiDevice(midiName)
+            midi = HostMIDISource(device: source?.id, deviceName: source?.name,
+                                  channel: try args["midi_channel"]?.doubleValue.map(Self.midiChannel) ?? nil)
+            sourceLabel = "MIDI " + host.midiLabel(midi!)
+        } else {
+            let inputName = inputName ?? ""
+            guard let input = Self.channelIndex(inputName, in: device.inputChannels) else {
+                throw ToolError("Input “\(inputName)” not found. Inputs: " + device.inputChannels.map(Self.shortName).joined(separator: ", "))
+            }
+            let stereo = args["stereo"]?.boolValue ?? false
+            if stereo, input + 1 >= device.inputChannels.count { throw ToolError("Stereo needs an input with a neighbor on the right.") }
+            inputs = stereo ? [input, input + 1] : [input]
+            sourceLabel = Self.shortName(device.inputChannels[input])
         }
-        let stereo = args["stereo"]?.boolValue ?? false
-        if stereo, input + 1 >= device.inputChannels.count { throw ToolError("Stereo needs an input with a neighbor on the right.") }
-        let inputs = stereo ? [input, input + 1] : [input]
 
         let output: Int
         if let name = args["output"]?.stringValue {
@@ -358,26 +402,49 @@ public final class HostToolbox {
         if let clash = host.chains.first(where: { !Set($0.outputs).isDisjoint(with: outputs) }) {
             throw ToolError("Output \(device.outputChannels[output]) is already used by the chain “\(clash.name)”.")
         }
-        let name = args["name"]?.stringValue ?? Self.shortName(device.inputChannels[input])
-        let summary = "CPU: new chain \(name) (\(Self.shortName(device.inputChannels[input])) → \(device.outputChannels[output])/\(device.outputChannels[output + 1]))"
+        let name = args["name"]?.stringValue ?? (midi.map { $0.deviceName ?? "MIDI" } ?? sourceLabel)
+        let summary = "CPU: new chain \(name) (\(sourceLabel) → \(device.outputChannels[output])/\(device.outputChannels[output + 1]))"
         if let refusal = agent.writeRefusal() {
             agent.record(AgentAction(client: client, tool: "create_cpu_chain", summary: summary, outcome: .refused(refusal)))
             throw ToolError(refusal)
         }
-        let id = Self.createChain(host: host, mixer: mixer, name: name, inputs: inputs, outputs: outputs)
+        let id = Self.createChain(host: host, mixer: mixer, name: name, inputs: inputs, outputs: outputs, midi: midi)
         agent.record(AgentAction(client: client, tool: "create_cpu_chain", summary: summary), paths: [Self.touchPath(id)])
         var result: [String: JSONValue] = ["ok": .bool(true), "id": .string(id.uuidString), "name": .string(name),
                                            "mixer_strip": .string("VIRTUAL — strip \(device.outputChannels[output]) in the mixer")]
         if Self.outputActive(outputs, host: host, mixer: mixer) == false { result["warning"] = .string(Self.inactiveOutputHint) }
+        if midi != nil { result["next"] = .string("Add an instrument: list_cpu_plugins instruments=true, then add_cpu_plugin.") }
         return .object(result)
+    }
+
+    /// A MIDI device by name; `nil` means all devices ("all", "any", "*").
+    func midiDevice(_ name: String) throws -> MIDISourceInfo? {
+        let wanted = name.trimmingCharacters(in: .whitespaces).lowercased()
+        if ["all", "any", "*", ""].contains(wanted) { return nil }
+        let sources = MIDIInput.sources()
+        if let match = sources.first(where: { $0.name.lowercased() == wanted }) ?? sources.first(where: { $0.name.lowercased().contains(wanted) }) {
+            return match
+        }
+        throw ToolError("MIDI device “\(name)” not found. " + (sources.isEmpty
+            ? "No MIDI devices are connected: plug the keyboard into the Mac (USB, or a USB-MIDI adapter)."
+            : "Devices: " + sources.map(\.name).joined(separator: ", ")))
+    }
+
+    /// 1…16 → that channel; 0 → all channels.
+    static func midiChannel(_ value: Double) throws -> Int? {
+        let channel = Int(value)
+        if channel == 0 { return nil }
+        guard (1...16).contains(channel) else { throw ToolError("midi_channel must be 1…16, or 0 for all channels.") }
+        return channel
     }
 
     private func addPlugin(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
         let chain = try chain(args)
         guard let query = args["plugin"]?.stringValue, !query.isEmpty else { throw ToolError("plugin is required") }
-        guard let entry = findEffect(query) else {
-            let close = effects(query).prefix(8).map { "\($0.vendor): \($0.name)" }
-            throw ToolError("Plugin “\(query)” not found among the AU effects." + (close.isEmpty ? "" : " Similar: " + close.joined(separator: ", ")))
+        guard let entry = findEffect(query, instruments: chain.isMIDI) else {
+            let close = effects(query, instruments: chain.isMIDI).prefix(8).map { "\($0.vendor): \($0.name)" }
+            let kind = chain.isMIDI ? "AU instruments and effects" : "AU effects"
+            throw ToolError("Plugin “\(query)” not found among the \(kind)." + (close.isEmpty ? "" : " Similar: " + close.joined(separator: ", ")))
         }
         let position = args["position"]?.doubleValue.map { max(0, Int($0) - 1) }
         let summary = "CPU \(chain.name): add \(entry.name)"
@@ -478,16 +545,26 @@ public final class HostToolbox {
         return unit
     }
 
-    func effects(_ query: String) -> [PluginEntry] {
-        catalog.search(query, formats: [.au]).filter { $0.isAudioEffect && !$0.vendor.hasPrefix("Universal Audio") }
+    func effects(_ query: String, instruments: Bool = false) -> [PluginEntry] {
+        Self.cpuPlugins(catalog, query: query, instruments: instruments)
     }
 
-    func findEffect(_ query: String) -> PluginEntry? {
-        let all = effects("")
+    /// AU plugins a CPU chain can take: effects, and with `instruments` also instruments (listed first).
+    /// UAD is left out: it has the Apollo slots.
+    public static func cpuPlugins(_ catalog: PluginCatalog, query: String, instruments: Bool) -> [PluginEntry] {
+        let found = catalog.search(query, formats: [.au]).filter {
+            ($0.isAudioEffect || (instruments && $0.isInstrument)) && !$0.vendor.hasPrefix("Universal Audio")
+        }
+        guard instruments else { return found }
+        return found.filter(\.isInstrument) + found.filter { !$0.isInstrument }
+    }
+
+    func findEffect(_ query: String, instruments: Bool = false) -> PluginEntry? {
+        let all = effects("", instruments: instruments)
         let lowered = query.lowercased().trimmingCharacters(in: .whitespaces)
         let full = { (entry: PluginEntry) in "\(entry.vendor): \(entry.name)".lowercased() }
         return all.first { $0.name.lowercased() == lowered || full($0) == lowered }
-            ?? effects(query).first
+            ?? effects(query, instruments: instruments).first
     }
 
     static func channelIndex(_ name: String, in channels: [String]) -> Int? {

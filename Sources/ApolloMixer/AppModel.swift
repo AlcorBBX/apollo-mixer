@@ -169,8 +169,8 @@ final class AppModel {
     }
 
     /// New chain of CPU plugins. The VIRTUAL strip it writes to becomes stereo, and the host is enabled.
-    func createChain(name: String, inputs: [Int], outputs: [Int]) {
-        HostToolbox.createChain(host: host, mixer: mixer, name: name, inputs: inputs, outputs: outputs)
+    func createChain(name: String, inputs: [Int], outputs: [Int], midi: HostMIDISource? = nil) {
+        HostToolbox.createChain(host: host, mixer: mixer, name: name, inputs: inputs, outputs: outputs, midi: midi)
     }
 
     /// Puts the new build in place of the current one and restarts the app.

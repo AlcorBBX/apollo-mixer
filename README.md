@@ -14,6 +14,7 @@ works on top of the stock driver and Universal Audio software.
   headphones, monitor section (DIM, MUTE, MONO), stereo pairs, meters.
 - **UAD plugins:** inserts and Unison, a catalog with search and licenses, a plugin parameter window.
 - **Third-party plugins on the CPU:** any Audio Units in chains "Apollo input → plugins → VIRTUAL".
+- **MIDI instruments:** a MIDI keyboard connected to the Mac plays an AU instrument (plus effects) on the CPU; the sound arrives on a VIRTUAL strip. No microphone access is needed for that.
   The processed signal comes back to the mixer as a VIRTUAL strip, and the plugins open their
   native windows. Latency is about 5 ms at a buffer of 64.
 - **AI control over MCP:** a built-in server on `127.0.0.1:17410`. You can see when an AI is

@@ -5,7 +5,7 @@ extension Theme {
     static let cpu = Color(red: 0.36, green: 0.86, blue: 0.62)
 }
 
-/// Third-party plugin chain strip: Apollo input → AU plugins on the CPU → VIRTUAL.
+/// Third-party plugin chain strip: Apollo input (or MIDI) → AU plugins on the CPU → VIRTUAL.
 struct HostChainStrip: View {
     @Environment(AppModel.self) private var app
     let chainID: UUID
@@ -29,7 +29,11 @@ struct HostChainStrip: View {
                     .help("Plugins run on the Mac's CPU, not on the Apollo DSP")
 
                 VStack(spacing: 2) {
-                    routeLine(String(localized: "INPUT"), app.host.channelLabel(chain.inputs, output: false))
+                    if let midi = chain.midi {
+                        MIDISourceMenu(chainID: chainID, source: midi)
+                    } else {
+                        routeLine(String(localized: "INPUT"), app.host.channelLabel(chain.inputs, output: false))
+                    }
                     routeLine(String(localized: "OUTPUT"), app.host.channelLabel(chain.outputs, output: true))
                 }
 
@@ -64,7 +68,7 @@ struct HostChainStrip: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.label)
                     .popover(isPresented: $picking, arrowEdge: .trailing) {
-                        AUPluginPicker { entry in
+                        AUPluginPicker(instruments: chain.isMIDI) { entry in
                             picking = false
                             Task { await host.addPlugin(entry, to: chainID) }
                         }
@@ -78,13 +82,13 @@ struct HostChainStrip: View {
                     peakBar(host.peaks[chainID]?.last ?? 0)
                 }
                 .frame(height: 90)
-                .help("Left is the chain input, right is the output")
+                .help(chain.isMIDI ? String(localized: "Left is MIDI activity (note velocity), right is the output") : String(localized: "Left is the chain input, right is the output"))
 
                 if let latency = host.latencyMS(chainID), host.isRunning {
                     Text(String(format: "%.1f ms", latency))
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(Theme.label)
-                        .help("Input → output latency: driver, buffers and plugins")
+                        .help(chain.isMIDI ? String(localized: "Key → sound latency: buffers, output driver and plugins") : String(localized: "Input → output latency: driver, buffers and plugins"))
                 }
                 Button("Delete") { confirmRemove = true }
                     .buttonStyle(.plain)
@@ -205,9 +209,73 @@ struct HostPluginRow: View {
     }
 }
 
-/// AU effect picker. VST3/VST/CLAP versions of the same plugins aren't needed: almost all have an AU.
+/// MIDI source of a chain: the device and the channel, changed from a menu.
+struct MIDISourceMenu: View {
+    @Environment(AppModel.self) private var app
+    let chainID: UUID
+    let source: HostMIDISource
+
+    var body: some View {
+        let host = app.host
+        let connected = host.midiSourceConnected(source)
+        Menu {
+            Button {
+                set { $0.device = nil; $0.deviceName = nil }
+            } label: {
+                if source.device == nil { Label("All MIDI devices", systemImage: "checkmark") } else { Text("All MIDI devices") }
+            }
+            ForEach(host.midiSources) { device in
+                Button {
+                    set { $0.device = device.id; $0.deviceName = device.name }
+                } label: {
+                    if MIDIDeviceMatch.matches(source, device) { Label(device.name, systemImage: "checkmark") } else { Text(device.name) }
+                }
+            }
+            Divider()
+            Picker("Channel", selection: Binding(
+                get: { source.channel ?? 0 },
+                set: { value in set { $0.channel = value == 0 ? nil : value } }
+            )) {
+                Text("All channels").tag(0)
+                ForEach(1...16, id: \.self) { Text("Channel \($0)").tag($0) }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text("MIDI").font(.system(size: 7, weight: .bold)).foregroundStyle(Theme.label)
+                Spacer(minLength: 0)
+                Text(host.midiLabel(source))
+                    .font(.system(size: 9))
+                    .foregroundStyle(connected ? Theme.text : Theme.danger)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        // `.borderlessButton` renders only the first Text of a custom label; `.button` + `.plain` draws it as is.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help(connected ? String(localized: "MIDI source of the chain: the device and the channel") : String(localized: "The MIDI device isn't connected"))
+        .onAppear { host.refreshMIDISources() }
+    }
+
+    private func set(_ change: (inout HostMIDISource) -> Void) {
+        var next = source
+        change(&next)
+        app.host.updateChain(chainID) { $0.midi = next }
+    }
+}
+
+enum MIDIDeviceMatch {
+    static func matches(_ source: HostMIDISource, _ device: MIDISourceInfo) -> Bool {
+        source.device == device.id || (source.deviceName != nil && source.deviceName == device.name)
+    }
+}
+
+/// AU plugin picker: effects, and for a MIDI chain instruments too. VST3/VST/CLAP versions of the same plugins
+/// aren't needed: almost all have an AU.
 struct AUPluginPicker: View {
     @Environment(AppModel.self) private var app
+    var instruments = false
     let onPick: (PluginEntry) -> Void
     @State private var query = ""
     @State private var found: [PluginEntry] = []
@@ -221,7 +289,14 @@ struct AUPluginPicker: View {
                     onPick(entry)
                 } label: {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(entry.name)
+                        HStack(spacing: 4) {
+                            Text(entry.name)
+                            if entry.isInstrument {
+                                Text("INSTRUMENT")
+                                    .font(.system(size: 7, weight: .heavy))
+                                    .foregroundStyle(Theme.cpu)
+                            }
+                        }
                         Text(entry.vendor).font(.caption2).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -230,7 +305,9 @@ struct AUPluginPicker: View {
                 .buttonStyle(.plain)
             }
             .listStyle(.plain)
-            Text("Audio Units effects: \(found.count). UAD plugins aren't needed here — Apollo has slots for them.")
+            Text(instruments
+                 ? String(localized: "Audio Units instruments and effects: \(found.count). Put the instrument first.")
+                 : String(localized: "Audio Units effects: \(found.count). UAD plugins aren't needed here — Apollo has slots for them."))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -239,18 +316,24 @@ struct AUPluginPicker: View {
         .task(id: query) {
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
             guard !Task.isCancelled else { return }
-            found = app.catalog.search(query, formats: [.au]).filter { $0.isAudioEffect && !$0.vendor.hasPrefix("Universal Audio") }
+            found = HostToolbox.cpuPlugins(app.catalog, query: query, instruments: instruments)
         }
     }
 }
 
-/// Creating a chain: where the sound comes from and where it goes back.
+/// Creating a chain: where the sound (or MIDI) comes from and where it goes back.
 struct NewChainSheet: View {
+    enum Source: Hashable { case audio, midi }
+
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @State private var source = Source.audio
     @State private var input = 0
     @State private var stereoInput = false
     @State private var output = 4
+    /// 0 is "all devices", otherwise the source's unique ID.
+    @State private var midiDevice: Int32 = 0
+    @State private var midiChannel = 0
 
     var body: some View {
         let device = app.host.device ?? AudioDevices.apollo()
@@ -258,17 +341,41 @@ struct NewChainSheet: View {
         let outputs = device?.outputChannels ?? []
         VStack(alignment: .leading, spacing: 14) {
             Text("New third-party plugin chain").font(.headline)
-            Text("The input sound leaves the Apollo driver into plugins on the Mac's CPU and returns on a VIRTUAL channel — in the mixer it is a separate strip.")
+            Picker("Source", selection: $source) {
+                Text("Apollo input").tag(Source.audio)
+                Text("MIDI instrument").tag(Source.midi)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            Text(source == .audio
+                 ? String(localized: "The input sound leaves the Apollo driver into plugins on the Mac's CPU and returns on a VIRTUAL channel — in the mixer it is a separate strip.")
+                 : String(localized: "A MIDI keyboard connected to the Mac plays an Audio Units instrument on the CPU; its sound comes back on a VIRTUAL channel — in the mixer it is a separate strip. The Apollo input and the microphone aren't used."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Form {
-                Picker("Input", selection: $input) {
-                    ForEach(Array(inputs.enumerated()), id: \.offset) { item in
-                        Text(item.element).tag(item.offset)
+                if source == .audio {
+                    Picker("Input", selection: $input) {
+                        ForEach(Array(inputs.enumerated()), id: \.offset) { item in
+                            Text(item.element).tag(item.offset)
+                        }
+                    }
+                    Toggle("Stereo (input and the one after it)", isOn: $stereoInput)
+                } else {
+                    Picker("MIDI device", selection: $midiDevice) {
+                        Text("All MIDI devices").tag(Int32(0))
+                        ForEach(app.host.midiSources) { Text($0.name).tag($0.id) }
+                    }
+                    Picker("Channel", selection: $midiChannel) {
+                        Text("All channels").tag(0)
+                        ForEach(1...16, id: \.self) { Text("Channel \($0)").tag($0) }
+                    }
+                    if app.host.midiSources.isEmpty {
+                        Text("No MIDI devices found. Connect the keyboard to the Mac by USB (or through a USB-MIDI adapter); it will appear here.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                Toggle("Stereo (input and the one after it)", isOn: $stereoInput)
                 Picker("Output (stereo)", selection: $output) {
                     ForEach(Array(stride(from: 0, to: max(0, outputs.count - 1), by: 2)), id: \.self) { index in
                         let off = HostToolbox.outputActive([index, index + 1], host: app.host, mixer: app.mixer) == false
@@ -284,9 +391,15 @@ struct NewChainSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Create") {
-                    let ins = stereoInput ? [input, input + 1] : [input]
-                    let name = inputs.indices.contains(input) ? Self.shortName(inputs[input]) : "CPU"
-                    app.createChain(name: name, inputs: ins, outputs: [output, output + 1])
+                    if source == .midi {
+                        let device = app.host.midiSources.first { $0.id == midiDevice }
+                        let midi = HostMIDISource(device: device?.id, deviceName: device?.name, channel: midiChannel == 0 ? nil : midiChannel)
+                        app.createChain(name: device?.name ?? "MIDI", inputs: [], outputs: [output, output + 1], midi: midi)
+                    } else {
+                        let ins = stereoInput ? [input, input + 1] : [input]
+                        let name = inputs.indices.contains(input) ? Self.shortName(inputs[input]) : "CPU"
+                        app.createChain(name: name, inputs: ins, outputs: [output, output + 1])
+                    }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -296,6 +409,7 @@ struct NewChainSheet: View {
         .padding(20)
         .frame(width: 440)
         .onAppear {
+            app.host.refreshMIDISources()
             if let active = HostToolbox.activeFreeVirtualPairs(host: app.host, mixer: app.mixer).first {
                 output = active
             } else if let virtual = outputs.firstIndex(where: { $0.hasPrefix("VIRTUAL") }) {
