@@ -41,10 +41,62 @@ public struct HostChainConfig: Codable, Identifiable, Equatable, Sendable {
     public var isMIDI: Bool { midi != nil }
 }
 
+/// A source of the Stream mix: Apollo input channels or a CPU chain.
+public struct StreamSource: Codable, Identifiable, Equatable, Sendable {
+    public var id = UUID()
+    /// Device input channels, zero-based: one is mono (heard in the middle), two is stereo. Empty for a chain.
+    public var inputs: [Int] = []
+    /// A CPU chain: its processed sound.
+    public var chain: UUID?
+    public var gainDB: Double = 0
+    public var mute = false
+
+    public init(inputs: [Int] = [], chain: UUID? = nil, gainDB: Double = 0) {
+        self.inputs = inputs
+        self.chain = chain
+        self.gainDB = gainDB
+    }
+}
+
+/// The Stream mix and the recordable devices of the loopback driver.
+public struct HostStreamConfig: Codable, Equatable, Sendable {
+    /// The "Apollo Mixer Stream" input carries the mix of `sources`.
+    public var enabled = false
+    public var sources: [StreamSource] = []
+    public var gainDB: Double = 0
+    /// Every CPU chain also gets an input device of its own.
+    public var chainDevices = true
+    /// Driver slot of each chain's device (chain id → 1…16): stable, so apps keep their selection.
+    public var slots: [String: Int] = [:]
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        sources = try container.decodeIfPresent([StreamSource].self, forKey: .sources) ?? []
+        gainDB = try container.decodeIfPresent(Double.self, forKey: .gainDB) ?? 0
+        chainDevices = try container.decodeIfPresent(Bool.self, forKey: .chainDevices) ?? true
+        slots = try container.decodeIfPresent([String: Int].self, forKey: .slots) ?? [:]
+    }
+}
+
 public struct HostSettings: Codable, Equatable, Sendable {
     public var bufferFrames = 64
     public var running = false
     public var chains: [HostChainConfig] = []
+    public var stream = HostStreamConfig()
+
+    public init() {}
+
+    /// Fields added later are optional in the file: an older host.json still loads.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bufferFrames = try container.decodeIfPresent(Int.self, forKey: .bufferFrames) ?? 64
+        running = try container.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        chains = try container.decodeIfPresent([HostChainConfig].self, forKey: .chains) ?? []
+        stream = try container.decodeIfPresent(HostStreamConfig.self, forKey: .stream) ?? HostStreamConfig()
+    }
 }
 
 /// Host for third-party AU plugins. Apollo can't load them into its DSP, so the input sound
@@ -73,6 +125,13 @@ public final class AudioHost {
     public private(set) var peaks: [UUID: [Float]] = [:]
     /// Connected MIDI sources; filled while the host has a MIDI chain.
     public private(set) var midiSources: [MIDISourceInfo] = []
+    /// The loopback driver: installed, loaded by Core Audio, up to date.
+    public private(set) var loopback = LoopbackDriver.Status()
+    /// Driver install or removal is running (the password dialog is open).
+    public private(set) var loopbackBusy = false
+    public private(set) var loopbackError: String?
+    /// Stream mix peaks [left, right], linear.
+    public private(set) var streamPeaks: [Float] = [0, 0]
 
     @ObservationIgnored private var io: HALIO?
     @ObservationIgnored private var units: [UUID: AVAudioUnit] = [:]
@@ -88,6 +147,12 @@ public final class AudioHost {
     /// MIDI queue for each MIDI chain. Lives as long as the chain: graphs and routes hold references to it.
     @ObservationIgnored private var midiRings: [UUID: MIDIRing] = [:]
     @ObservationIgnored private let storeURL: URL
+    /// Feed of the loopback driver: the Apollo thread writes, the send device's thread reads.
+    @ObservationIgnored private let loopbackRing = LoopbackRing(channels: LoopbackDriver.slotCount * 2)
+    @ObservationIgnored private var loopbackIO: LoopbackIO?
+    @ObservationIgnored private var graphLoopback: RenderGraph.Loopback?
+    /// The device list last sent to the driver: sent again only when it changes.
+    @ObservationIgnored private var publishedDevices: [LoopbackDriver.Device]?
 
     public init(storeURL: URL = AudioHost.defaultStoreURL) {
         self.storeURL = storeURL
@@ -112,11 +177,27 @@ public final class AudioHost {
     /// the input (and with it the microphone access). MIDI chains don't need the input.
     public var needsInput: Bool {
         settings.chains.contains { !$0.isMIDI && isActive($0) }
+            || (streamActive && settings.stream.sources.contains { !$0.mute && $0.chain == nil && !$0.inputs.isEmpty })
     }
 
     /// Whether the device needs to be open at all: input for audio chains, output only for MIDI chains.
+    /// The Stream mix keeps it open too: it is made in the Apollo cycle.
     public var needsDevice: Bool {
-        settings.chains.contains { isActive($0) }
+        settings.chains.contains { isActive($0) } || streamActive
+    }
+
+    /// The Stream mix is on, the driver is loaded and at least one source can sound.
+    public var streamActive: Bool {
+        settings.running && settings.stream.enabled && loopback.ready && settings.stream.sources.contains { source in
+            guard !source.mute else { return false }
+            guard let id = source.chain else { return !source.inputs.isEmpty }
+            return chain(id)?.enabled == true
+        }
+    }
+
+    /// Whether anything goes to the driver: the Stream mix or a chain's own device.
+    private var loopbackWanted: Bool {
+        loopback.ready && (streamActive || (settings.stream.chainDevices && !settings.chains.isEmpty))
     }
 
     private func isActive(_ chain: HostChainConfig) -> Bool {
@@ -168,6 +249,7 @@ public final class AudioHost {
         settings.running = true
         persist()
         if !isRunning { state = .idle }
+        refreshLoopback()
         for chain in settings.chains {
             for plugin in chain.plugins where units[plugin.id] == nil {
                 await instantiate(plugin)
@@ -204,7 +286,9 @@ public final class AudioHost {
 
     /// Opens or closes the device according to `needsDevice` and `needsInput`. Call after any change to chains and bypass.
     public func updateInput() async {
-        guard isEnabled else { return }
+        // Before start() has run, the host only remembers it was on: touching the state here would make
+        // start() think it already ran and skip loading the plugins.
+        guard isEnabled, state != .stopped else { return }
         if needsDevice {
             if let io, needsInput, !io.hasInput {
                 // An audio chain appeared while only the output was open: reopen with the input right away.
@@ -287,6 +371,10 @@ public final class AudioHost {
     private func closeInput() {
         closeTask?.cancel()
         closeTask = nil
+        loopbackIO?.stop()
+        loopbackIO = nil
+        graphLoopback = nil
+        streamPeaks = [0, 0]
         io?.setGraph(nil)
         io?.stop()
         io = nil
@@ -324,6 +412,8 @@ public final class AudioHost {
     public func removeChain(_ id: UUID) {
         guard let chain = chain(id) else { return }
         settings.chains.removeAll { $0.id == id }
+        settings.stream.sources.removeAll { $0.chain == id }
+        settings.stream.slots[id.uuidString] = nil
         for plugin in chain.plugins { release(plugin.id) }
         changed()
     }
@@ -528,6 +618,7 @@ public final class AudioHost {
 
     private func changed() {
         persist()
+        syncLoopbackDevices()
         updateMIDI()
         rebuild()
         Task { await updateInput() }
@@ -553,7 +644,187 @@ public final class AudioHost {
             map[config.id] = chain
         }
         graphChains = map
-        io.setGraph(RenderGraph(chains: built))
+        let tap = makeLoopbackTap(for: settings.chains.filter(\.enabled))
+        graphLoopback = tap
+        io.setGraph(RenderGraph(chains: built, loopback: tap))
+        updateLoopbackIO()
+    }
+
+    // MARK: - Loopback driver and the Stream mix
+
+    /// The graph's feed of the driver, in the order of the graph's chains (the enabled ones).
+    private func makeLoopbackTap(for chains: [HostChainConfig]) -> RenderGraph.Loopback? {
+        guard loopbackWanted else { return nil }
+        let index = Dictionary(uniqueKeysWithValues: chains.enumerated().map { ($1.id, $0) })
+        let stream = settings.stream
+        let chainSlots: [Int?] = chains.map { stream.chainDevices ? stream.slots[$0.id.uuidString] : nil }
+        let sources: [RenderGraph.Loopback.Source]? = streamActive ? stream.sources.compactMap { source in
+            guard !source.mute else { return nil }
+            let gain = Float(pow(10, source.gainDB / 20))
+            if let id = source.chain {
+                guard let position = index[id] else { return nil }
+                return .init(chain: position, gain: gain)
+            }
+            return source.inputs.isEmpty ? nil : .init(inputs: source.inputs, gain: gain)
+        } : nil
+        return RenderGraph.Loopback(ring: loopbackRing, chainSlots: chainSlots, sources: sources, streamGain: Float(pow(10, stream.gainDB / 20)))
+    }
+
+    /// The send device plays while the Apollo is open and something goes to the driver.
+    private func updateLoopbackIO() {
+        let wanted = io != nil && graphLoopback != nil
+        if !wanted {
+            loopbackIO?.stop()
+            loopbackIO = nil
+            return
+        }
+        guard loopbackIO == nil, let device, let send = LoopbackDriver.sendDevice() else { return }
+        let io = LoopbackIO(device: send, ring: loopbackRing)
+        do {
+            try io.start(rate: device.sampleRate, bufferFrames: 256, sourceBufferFrames: max(settings.bufferFrames, device.bufferFrames))
+            loopbackIO = io
+            loopbackError = nil
+        } catch {
+            loopbackError = String(localized: "Could not open the recording devices: \(String(describing: error))")
+        }
+    }
+
+    /// Checks the driver again (after an install, or when the settings open) and publishes the devices.
+    public func refreshLoopback() {
+        let was = loopback.ready
+        loopback = LoopbackDriver.status()
+        if !loopback.ready { publishedDevices = nil }
+        syncLoopbackDevices()
+        if was != loopback.ready {
+            rebuild()
+            Task { await updateInput() }
+        }
+    }
+
+    /// Chain → driver slot (1…16). Slots that are taken stay with their chains, new chains get the lowest free one,
+    /// chains past the 16th get none.
+    nonisolated static func assignSlots(_ chains: [HostChainConfig], existing: [String: Int]) -> [String: Int] {
+        let range = 1..<LoopbackDriver.slotCount
+        var result: [String: Int] = [:]
+        var taken = Set<Int>()
+        for chain in chains {
+            let key = chain.id.uuidString
+            if let slot = existing[key], range.contains(slot), !taken.contains(slot) {
+                result[key] = slot
+                taken.insert(slot)
+            }
+        }
+        for chain in chains where result[chain.id.uuidString] == nil {
+            guard let free = range.first(where: { !taken.contains($0) }) else { break }
+            result[chain.id.uuidString] = free
+            taken.insert(free)
+        }
+        return result
+    }
+
+    /// The input devices the driver should show: the Stream mix and, if on, one per chain.
+    public var loopbackDevices: [LoopbackDriver.Device] {
+        var list = [LoopbackDriver.Device(slot: 0, uid: LoopbackDriver.streamUID, name: String(localized: "Apollo Mixer Stream"))]
+        guard settings.stream.chainDevices else { return list }
+        for chain in settings.chains {
+            guard let slot = settings.stream.slots[chain.id.uuidString] else { continue }
+            list.append(.init(slot: slot, uid: LoopbackDriver.chainUID(chain.id), name: Self.deviceName(chain.name)))
+        }
+        return list
+    }
+
+    /// What recording apps call a chain's input.
+    public static func deviceName(_ chainName: String) -> String {
+        String(localized: "Apollo Mixer – \(chainName)")
+    }
+
+    /// The input device a chain is recorded from, if it has one now.
+    public func recordingDevice(for chainID: UUID) -> String? {
+        guard loopback.ready, settings.stream.chainDevices, settings.stream.slots[chainID.uuidString] != nil,
+              let chain = chain(chainID) else { return nil }
+        return Self.deviceName(chain.name)
+    }
+
+    private func syncLoopbackDevices() {
+        let slots = Self.assignSlots(settings.chains, existing: settings.stream.slots)
+        if slots != settings.stream.slots {
+            settings.stream.slots = slots
+            persist()
+        }
+        guard loopback.ready else { return }
+        let devices = loopbackDevices
+        guard devices != publishedDevices else { return }
+        if LoopbackDriver.configure(devices) { publishedDevices = devices }
+    }
+
+    /// Changes the Stream mix settings. Turning the mix on also turns the host on: the mix is made in its cycle.
+    public func updateStream(_ change: (inout HostStreamConfig) -> Void) {
+        change(&settings.stream)
+        changed()
+        if settings.stream.enabled, !isEnabled { Task { await start() } }
+    }
+
+    @discardableResult
+    public func addStreamSource(inputs: [Int] = [], chain: UUID? = nil, gainDB: Double = 0) -> UUID {
+        let source = StreamSource(inputs: chain == nil ? inputs : [], chain: chain, gainDB: gainDB)
+        updateStream { $0.sources.append(source) }
+        return source.id
+    }
+
+    public func updateStreamSource(_ id: UUID, _ change: (inout StreamSource) -> Void) {
+        updateStream { stream in
+            guard let index = stream.sources.firstIndex(where: { $0.id == id }) else { return }
+            change(&stream.sources[index])
+        }
+    }
+
+    public func removeStreamSource(_ id: UUID) {
+        updateStream { $0.sources.removeAll { $0.id == id } }
+    }
+
+    /// "ANALOG 2", "S/PDIF L/R" or the chain name.
+    public func streamSourceLabel(_ source: StreamSource) -> String {
+        if let id = source.chain { return chain(id)?.name ?? String(localized: "deleted chain") }
+        let names = (device ?? AudioDevices.apollo())?.inputChannels ?? []
+        let labels = source.inputs.map { names.indices.contains($0) ? HostToolbox.shortName(names[$0]) : "\($0 + 1)" }
+        guard labels.count == 2 else { return labels.first ?? "—" }
+        let a = labels[0].split(separator: " "), b = labels[1].split(separator: " ")
+        if a.count > 1, a.dropLast() == b.dropLast() { return labels[0] + "/" + (b.last.map(String.init) ?? "") }
+        return labels.joined(separator: " + ")
+    }
+
+    /// Installs or updates the driver: the administrator password, then Core Audio restarts (every program's
+    /// sound stops for a moment). The host is stopped around it and comes back by itself.
+    public func installLoopback() async {
+        await runLoopbackChange { try await LoopbackDriver.install() }
+    }
+
+    public func uninstallLoopback() async {
+        await runLoopbackChange { try await LoopbackDriver.uninstall() }
+    }
+
+    private func runLoopbackChange(_ action: () async throws -> Void) async {
+        guard !loopbackBusy else { return }
+        loopbackBusy = true
+        loopbackError = nil
+        defer { loopbackBusy = false }
+        let wasEnabled = isEnabled
+        if wasEnabled { stop(remember: false) }
+        do {
+            try await action()
+        } catch {
+            loopbackError = String(describing: error)
+        }
+        // Core Audio comes back within a few seconds.
+        publishedDevices = nil
+        let wantLoaded = FileManager.default.fileExists(atPath: LoopbackDriver.installURL.path)
+        for _ in 0..<24 {
+            try? await Task.sleep(for: .milliseconds(500))
+            loopback = LoopbackDriver.status()
+            if loopback.ready == wantLoaded, AudioDevices.apollo() != nil { break }
+        }
+        syncLoopbackDevices()
+        if wasEnabled { await start() }
     }
 
     // MARK: - MIDI
@@ -631,6 +902,11 @@ public final class AudioHost {
                     chain.peaks[1] = 0
                 }
                 self.peaks = next
+                if let tap = self.graphLoopback {
+                    self.streamPeaks = [tap.peaks[0], tap.peaks[1]]
+                    tap.peaks[0] = 0
+                    tap.peaks[1] = 0
+                }
                 self.load = io.load
                 self.overloads = io.overloads
                 tick += 1

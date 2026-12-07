@@ -35,6 +35,10 @@ struct HostChainStrip: View {
                         routeLine(String(localized: "INPUT"), app.host.channelLabel(chain.inputs, output: false))
                     }
                     routeLine(String(localized: "OUTPUT"), app.host.channelLabel(chain.outputs, output: true))
+                    if let device = host.recordingDevice(for: chainID) {
+                        routeLine(String(localized: "REC"), device.replacingOccurrences(of: "Apollo Mixer – ", with: ""))
+                            .help(String(localized: "Other apps record this chain from the “\(device)” input"))
+                    }
                 }
 
                 if HostToolbox.outputActive(chain.outputs, host: host, mixer: app.mixer) == false {
@@ -539,6 +543,7 @@ struct HostSettingsView: View {
             } footer: {
                 Text("A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip.")
             }
+            RecordingDevicesSection()
         }
         .formStyle(.grouped)
     }

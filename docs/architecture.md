@@ -59,7 +59,7 @@ Code: `Sources/ApolloMixerKit/Model/TalkbackAndPrint.swift`.
 ## Updates
 
 - `scripts/bundle.sh` writes `ApolloSourceRoot` and `ApolloBuildDate` (the build start) into Info.plist, the version from `VERSION`, and the build number `yyyyMMddHHmm`.
-- Every 15 seconds `LocalSourceUpdater` looks for files newer than the build in `Sources`, `Package.swift`, `Package.resolved`, `scripts/bundle.sh` and `VERSION`.
+- Every 15 seconds `LocalSourceUpdater` looks for files newer than the build in `Sources`, `Driver`, `Package.swift`, `Package.resolved`, `scripts/bundle.sh` and `VERSION`.
 - "Update" builds a release into `build/.staging`. "Restart" starts the replacer: it waits for the app to exit, swaps the bundle and opens the new one.
   An open sheet cancels `terminate`, so the sheets are closed, and after 2 seconds there is a fallback `exit(0)`.
 - GitHub Releases plugs in as another `UpdateSource` implementation: download and verify the .app, return its path, then the same replacement.
@@ -145,6 +145,47 @@ MCP for MIDI: `create_cpu_chain midi=<device|all> midi_channel=N`, `set_cpu_chai
 
 MCP: `get_cpu_chains`, `create_cpu_chain`, `remove_cpu_chain`, `set_cpu_chain`, `list_cpu_plugins`, `add_cpu_plugin`,
 `remove_cpu_plugin`, `get_cpu_plugin`, `set_cpu_plugin` (parameters via `AUParameterTree`), `open_cpu_plugin_window`.
+
+## Recording devices (the loopback driver)
+
+Apps such as Discord or Voice Memos record only the first channels of a device, so the CPU chains on VIRTUAL
+(Apollo inputs 5–8) are out of their reach. Apollo Mixer installs its own HAL driver for that:
+
+```
+Apollo inputs ──┐
+CPU/MIDI chains ┼→ RenderGraph.Loopback → LoopbackRing → LoopbackIO (AUHAL) → "send" device ─┐
+                                                                                              │ driver ring
+"Apollo Mixer Stream" (slot 0), "Apollo Mixer – <chain>" (slots 1…16) ←──────────────────────┘
+```
+
+- `Driver/ApolloMixerLoopback/` — an AudioServerPlugIn in C (no third-party code), built by `Driver/build.sh`
+  into `Contents/Resources/ApolloMixerLoopback.driver`. Its build number is a hash of the source: the app offers an update when it differs from the installed one.
+  - A hidden output device "send" with 17 stereo pairs (34 channels) and one visible stereo input device per configured slot.
+  - All devices run on one clock (the host clock, one anchor, a stateless zero time stamp), so WriteMix and ReadInput
+    at the same sample time address the same ring position. Loopback latency is the two devices' buffers.
+  - The device list is the plug-in's custom property `'AMcf'` (CFPropertyList `{devices: [{slot, uid, name}]}`); the driver
+    keeps it and the sample rate in the host's storage. A UID keeps its object id across renames and slot changes.
+  - When the send device stops, the ring is cleared: the inputs go silent instead of looping the last lap.
+  - Shared constants: `Sources/CApolloLoopback/include/ApolloLoopback.h`.
+- Install / update / remove: Settings → CPU plugins → Recording devices, or the button on the Stream strip. It is
+  `osascript … with administrator privileges`: copy into `/Library/Audio/Plug-Ins/HAL`, `chown root:wheel`,
+  restart `coreaudiod`. The host is stopped around it and started again. The AI can't install the driver.
+- `Host/Loopback.swift`:
+  - `LoopbackRing` — planar, 16384 frames, the Apollo thread writes, the send device's thread reads.
+    The clocks differ (the Apollo crystal and the host clock), so the reader resamples (cubic Hermite) at a ratio nudged
+    by ~2 ppm per frame of fill error, within ±0.2 %. Target fill: Apollo buffer + 256 + 128 frames. After an underrun
+    it is silent until the target is refilled, so nothing old is replayed.
+  - `LoopbackIO` — output-only AUHAL on the send device (buffer 256), client format at the Apollo rate; the device is asked to
+    switch to the same rate, otherwise AUHAL converts.
+- `RenderGraph.Loopback` runs after the chains: slot 0 is the Stream mix (`StreamSource`: Apollo input channels or a chain,
+  gain, mute; plus the mix level), slot N is the chain with that slot (`HostStreamConfig.slots`, stable and assigned
+  lowest-free, 16 at most). Unused slots are written as silence.
+- The Stream mix is independent of the monitor mix: what Discord plays back on the Apollo outputs doesn't return to Discord.
+  UAD inserts of an input are in the mix only if the strip prints them (REC), see "Insert REC/MON".
+- The Apollo device stays open while the Stream mix is active (`streamActive`); input sources need the input (and the microphone permission).
+- Settings: `HostSettings.stream` in `host.json` (decoded with defaults, older files load).
+- MCP: `get_stream_mix`, `set_stream_mix` (enabled, gain_db, chain_devices, add + stereo/add_gain_db, source + source_gain_db/source_mute/remove).
+- Not done: Discord's voice channel sends mono by default and runs noise suppression; that is set in Discord.
 
 ## Output mixes and ALT monitors
 

@@ -54,7 +54,7 @@ public struct UpdateError: Error, CustomStringConvertible, Sendable {
 public struct LocalSourceUpdater: UpdateSource {
     public let name = String(localized: "Local sources")
     /// What counts as the app's sources.
-    static let watched = ["Sources", "Package.swift", "Package.resolved", "scripts/bundle.sh", "VERSION"]
+    static let watched = ["Sources", "Driver", "Package.swift", "Package.resolved", "scripts/bundle.sh", "VERSION"]
 
     public init() {}
 

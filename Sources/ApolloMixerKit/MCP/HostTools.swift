@@ -90,6 +90,10 @@ public final class HostToolbox {
     // MARK: - Tool list
 
     func tools() -> [MCPTool] {
+        chainTools() + streamTools()
+    }
+
+    private func chainTools() -> [MCPTool] {
         [
             MCPTool(
                 name: "get_cpu_chains",
@@ -493,7 +497,7 @@ public final class HostToolbox {
         }
     }
 
-    private func perform(tool: String, summary: String, chain: UUID, client: String, _ body: () throws -> [String: JSONValue]) throws -> JSONValue {
+    func perform(tool: String, summary: String, chain: UUID, client: String, _ body: () throws -> [String: JSONValue]) throws -> JSONValue {
         if let refusal = agent.writeRefusal() {
             agent.record(AgentAction(client: client, tool: tool, summary: summary, outcome: .refused(refusal)))
             throw ToolError(refusal)

@@ -125,10 +125,96 @@ final class RenderGraph: @unchecked Sendable {
         deinit { peaks.deallocate() }
     }
 
-    let chains: [Chain]
+    /// What goes into the loopback driver: the Stream mix on slot 0 and every chain on its own slot.
+    final class Loopback: @unchecked Sendable {
+        /// A Stream mix source: device input channels (one is mono, two is stereo) or a chain of the graph.
+        struct Source: Sendable {
+            var inputs: [Int] = []
+            var chain: Int?
+            var gain: Float
+        }
 
-    init(chains: [Chain]) {
+        let ring: LoopbackRing
+        /// Per graph chain (by index): its slot, or `nil` when the chain has no device of its own.
+        let chainSlots: [Int?]
+        /// `nil` — the Stream mix is off and slot 0 is silent.
+        let sources: [Source]?
+        let streamGain: Float
+        let mix = StereoBuffer()
+        /// Stream mix peaks [left, right] for the UI.
+        let peaks = UnsafeMutablePointer<Float>.allocate(capacity: 2)
+        private let slotUsed: UnsafeMutablePointer<Bool>
+
+        init(ring: LoopbackRing, chainSlots: [Int?], sources: [Source]?, streamGain: Float) {
+            self.ring = ring
+            self.chainSlots = chainSlots
+            self.sources = sources
+            self.streamGain = streamGain
+            peaks.initialize(repeating: 0, count: 2)
+            slotUsed = .allocate(capacity: ring.channels / 2)
+            slotUsed.initialize(repeating: false, count: ring.channels / 2)
+        }
+
+        deinit {
+            peaks.deallocate()
+            slotUsed.deallocate()
+        }
+
+        /// Runs after the chains: their `work` buffers hold the processed sound.
+        func process(chains: [Chain], input: UnsafeMutableAudioBufferListPointer, inputValid: Bool, frames: Int) {
+            let slots = ring.channels / 2
+            slotUsed.update(repeating: false, count: slots)
+            if let sources {
+                let left = mix.left, right = mix.right
+                left.update(repeating: 0, count: frames)
+                right.update(repeating: 0, count: frames)
+                for source in sources {
+                    var sourceLeft: UnsafeMutablePointer<Float>?
+                    var sourceRight: UnsafeMutablePointer<Float>?
+                    if let index = source.chain {
+                        guard index < chains.count else { continue }
+                        sourceLeft = chains[index].work.left
+                        sourceRight = chains[index].work.right
+                    } else if inputValid, let first = source.inputs.first, first < input.count, let data = input[first].mData {
+                        sourceLeft = data.assumingMemoryBound(to: Float.self)
+                        sourceRight = sourceLeft
+                        if source.inputs.count > 1, source.inputs[1] < input.count, let second = input[source.inputs[1]].mData {
+                            sourceRight = second.assumingMemoryBound(to: Float.self)
+                        }
+                    }
+                    guard let sourceLeft, let sourceRight else { continue }
+                    let gain = source.gain * streamGain
+                    for i in 0..<frames {
+                        left[i] += sourceLeft[i] * gain
+                        right[i] += sourceRight[i] * gain
+                    }
+                }
+                peaks[0] = max(peaks[0], RenderGraph.peak(left, frames))
+                peaks[1] = max(peaks[1], RenderGraph.peak(right, frames))
+                ring.write(channel: 0, from: left, frames: frames)
+                ring.write(channel: 1, from: right, frames: frames)
+                slotUsed[0] = true
+            }
+            for (index, slot) in chainSlots.enumerated() {
+                guard let slot, slot > 0, slot < slots, index < chains.count else { continue }
+                ring.write(channel: slot * 2, from: chains[index].work.left, frames: frames)
+                ring.write(channel: slot * 2 + 1, from: chains[index].work.right, frames: frames)
+                slotUsed[slot] = true
+            }
+            for slot in 0..<slots where !slotUsed[slot] {
+                ring.write(channel: slot * 2, from: nil, frames: frames)
+                ring.write(channel: slot * 2 + 1, from: nil, frames: frames)
+            }
+            ring.commit(frames: frames)
+        }
+    }
+
+    let chains: [Chain]
+    let loopback: Loopback?
+
+    init(chains: [Chain], loopback: Loopback? = nil) {
         self.chains = chains
+        self.loopback = loopback
     }
 
     /// One cycle. `input` is all device input channels, `output` is all device output channels (already zeroed).
@@ -202,6 +288,7 @@ final class RenderGraph: @unchecked Sendable {
                 for i in 0..<frames { target[i] += source[i] }
             }
         }
+        loopback?.process(chains: chains, input: input, inputValid: inputValid, frames: frames)
     }
 
     static func peak(_ buffer: UnsafeMutablePointer<Float>, _ frames: Int) -> Float {

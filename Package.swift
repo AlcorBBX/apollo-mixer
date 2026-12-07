@@ -10,8 +10,14 @@ var products: [Product] = [
 ]
 
 var targets: [Target] = [
+    // Constants shared with the loopback HAL driver (Driver/), plus atomics for the audio threads.
+    .target(
+        name: "CApolloLoopback",
+        path: "Sources/CApolloLoopback"
+    ),
     .target(
         name: "ApolloMixerKit",
+        dependencies: ["CApolloLoopback"],
         path: "Sources/ApolloMixerKit"
     ),
     .executableTarget(

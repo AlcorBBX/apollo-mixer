@@ -83,6 +83,7 @@ struct ContentView: View {
                     ForEach(visibleInputs, id: \.self) { InputStrip(index: $0) }
                     ForEach(app.host.chains) { HostChainStrip(chainID: $0.id) }
                     AddChainStrip(showNew: $showNewChain)
+                    StreamStrip()
                     Rectangle().fill(Color.black.opacity(0.4)).frame(width: 2)
                     ForEach(mixer.childIndices(of: "/devices/0/auxs"), id: \.self) { AuxStrip(index: $0) }
                     if let talkback = mixer.talkbackInput { TalkbackStrip(index: talkback) }

@@ -43,6 +43,9 @@ if [ -f "$ICON_SRC" ]; then
     iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
     rm -rf "$(dirname "$ICONSET")"
 fi
+# Loopback HAL driver (recording devices): the app installs it from here into /Library/Audio/Plug-Ins/HAL.
+"$ROOT/Driver/build.sh" "$APP/Contents/Resources" >/dev/null
+DRIVER="$APP/Contents/Resources/ApolloMixerLoopback.driver"
 # Localizations: Resources/Localization/<lang>.lproj/{Localizable,InfoPlist}.strings → the bundle's Resources.
 # English is the base language: the keys in the source are English, so a missing translation falls back to them.
 for LPROJ in "$ROOT"/Resources/Localization/*.lproj; do
@@ -83,15 +86,18 @@ if [ -n "$DEVELOPER_ID" ]; then
     echo "Signing with Developer ID: $DEVELOPER_ID (hardened runtime)"
     codesign --force --timestamp --options runtime --sign "$DEVELOPER_ID" \
         "$APP/Contents/MacOS/apollo-mcp"
+    codesign --force --timestamp --options runtime --sign "$DEVELOPER_ID" "$DRIVER"
     codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" \
         --sign "$DEVELOPER_ID" "$APP"
 elif security find-identity -p codesigning 2>/dev/null | grep -qF "\"$LOCAL_IDENTITY\""; then
     echo "Signing with the local certificate “$LOCAL_IDENTITY”"
     codesign --force --sign "$LOCAL_IDENTITY" "$APP/Contents/MacOS/apollo-mcp"
+    codesign --force --sign "$LOCAL_IDENTITY" "$DRIVER"
     codesign --force --sign "$LOCAL_IDENTITY" "$APP"
 else
     echo "Signing ad-hoc (no certificate “$LOCAL_IDENTITY”: scripts/make-signing-cert.sh)"
     codesign --force --sign - "$APP/Contents/MacOS/apollo-mcp"
+    codesign --force --sign - "$DRIVER"
     codesign --force --sign - "$APP"
 fi
 codesign --verify --strict "$APP"
