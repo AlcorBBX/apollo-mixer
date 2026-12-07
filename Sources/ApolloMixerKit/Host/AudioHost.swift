@@ -82,6 +82,40 @@ public struct HostStreamConfig: Codable, Equatable, Sendable {
     }
 }
 
+/// Where the monitor mix is heard: the Apollo MONITOR outputs, a second device (speakers), or both.
+public enum SpeakerRoute: String, Codable, CaseIterable, Sendable {
+    /// Only the Apollo monitors: the speakers are off.
+    case monitors
+    /// The monitors and the speakers at once.
+    case both
+    /// Only the speakers: the Apollo MONITOR output is muted.
+    case speakers
+
+    /// The speakers play the monitor mix.
+    public var usesSpeakers: Bool { self != .monitors }
+}
+
+/// The monitor mix on a second output device ("speakers"): the Apollo's `MON L/R` driver inputs carry
+/// the monitor mix, the host reads them and plays them on the chosen device.
+public struct HostSpeakersConfig: Codable, Equatable, Sendable {
+    public var route: SpeakerRoute = .monitors
+    /// The device to play on: a UID, `nil` for the system output.
+    public var deviceUID: String?
+    /// Speakers level, dB.
+    public var gainDB: Double = 0
+
+    public static let gainRange: ClosedRange<Double> = -60...6
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        route = try container.decodeIfPresent(SpeakerRoute.self, forKey: .route) ?? .monitors
+        deviceUID = try container.decodeIfPresent(String.self, forKey: .deviceUID)
+        gainDB = try container.decodeIfPresent(Double.self, forKey: .gainDB) ?? 0
+    }
+}
+
 public struct HostSettings: Codable, Equatable, Sendable {
     public var bufferFrames = 64
     public var running = false
@@ -89,6 +123,8 @@ public struct HostSettings: Codable, Equatable, Sendable {
     public var stream = HostStreamConfig()
     /// Where the chains play while the Apollo isn't connected: a device UID, `nil` for the system output.
     public var fallbackOutputUID: String?
+    /// The monitor mix on a second device (speakers).
+    public var speakers = HostSpeakersConfig()
 
     public init() {}
 
@@ -100,6 +136,7 @@ public struct HostSettings: Codable, Equatable, Sendable {
         chains = try container.decodeIfPresent([HostChainConfig].self, forKey: .chains) ?? []
         stream = try container.decodeIfPresent(HostStreamConfig.self, forKey: .stream) ?? HostStreamConfig()
         fallbackOutputUID = try container.decodeIfPresent(String.self, forKey: .fallbackOutputUID)
+        speakers = try container.decodeIfPresent(HostSpeakersConfig.self, forKey: .speakers) ?? HostSpeakersConfig()
     }
 }
 
@@ -145,6 +182,11 @@ public final class AudioHost {
     public private(set) var loopbackError: String?
     /// Stream mix peaks [left, right], linear.
     public private(set) var streamPeaks: [Float] = [0, 0]
+    /// The device the speakers play on now, if it is connected.
+    public private(set) var speakersDevice: AudioDeviceInfo?
+    /// Speakers peaks [left, right], linear.
+    public private(set) var speakersPeaks: [Float] = [0, 0]
+    public private(set) var speakersError: String?
 
     @ObservationIgnored private var io: HALIO?
     @ObservationIgnored private var units: [UUID: AVAudioUnit] = [:]
@@ -169,6 +211,10 @@ public final class AudioHost {
     /// Pending reaction to a change in the system's device list.
     @ObservationIgnored private var deviceCheckTask: Task<Void, Never>?
     @ObservationIgnored private var watchingDevices = false
+    /// Feed of the speakers: the Apollo thread writes the monitor mix, the speakers' thread reads.
+    @ObservationIgnored private let speakersRing = LoopbackRing(channels: 2)
+    @ObservationIgnored private var speakersIO: LoopbackIO?
+    @ObservationIgnored private var graphMirror: RenderGraph.Mirror?
 
     public init(storeURL: URL = AudioHost.defaultStoreURL) {
         self.storeURL = storeURL
@@ -199,12 +245,42 @@ public final class AudioHost {
     public var needsInput: Bool {
         onApollo && settings.chains.contains { !$0.isMIDI && isActive($0) }
             || (streamActive && settings.stream.sources.contains { !$0.mute && $0.chain == nil && !$0.inputs.isEmpty })
+            || speakersActive
     }
 
     /// Whether the device needs to be open at all: input for audio chains, output only for MIDI chains.
     /// The Stream mix keeps it open too: it is made in the Apollo cycle.
     public var needsDevice: Bool {
-        settings.chains.contains { isActive($0) } || streamActive
+        settings.chains.contains { isActive($0) } || streamActive || speakersActive
+    }
+
+    /// The speakers play the monitor mix now: the route asks for them, the host is on the Apollo, the Apollo has
+    /// the `MON L/R` inputs and the speakers device is connected.
+    public var speakersActive: Bool {
+        settings.running && settings.speakers.route.usesSpeakers && onApollo
+            && monitorInputs != nil && speakersDevice != nil
+    }
+
+    /// Apollo driver inputs that carry the monitor mix (`MON L`, `MON R`).
+    public var monitorInputs: [Int]? { apollo.flatMap { Self.monitorInputs(in: $0.inputChannels) } }
+
+    nonisolated static func monitorInputs(in channels: [String]) -> [Int]? {
+        guard let left = channels.firstIndex(of: "MON L"), let right = channels.firstIndex(of: "MON R") else { return nil }
+        return [left, right]
+    }
+
+    /// Why the speakers are silent although the route asks for them; `nil` when they play or aren't asked for.
+    public var speakersProblem: String? {
+        guard settings.speakers.route.usesSpeakers else { return nil }
+        if !settings.running { return String(localized: "The CPU host is off") }
+        if apollo == nil { return String(localized: "Apollo is not connected") }
+        if monitorInputs == nil { return String(localized: "This Apollo has no MON L/R inputs") }
+        if speakersDevice == nil {
+            return settings.speakers.deviceUID == nil
+                ? String(localized: "The system output is the Apollo: choose the speakers")
+                : String(localized: "The speakers device is disconnected")
+        }
+        return speakersError
     }
 
     /// The Stream mix is on, the driver is loaded and at least one source can sound.
@@ -282,6 +358,42 @@ public final class AudioHost {
         persist()
         Task { await devicesChanged() }
     }
+
+    /// The speakers device: the chosen one if it's connected, otherwise (only when none is chosen) the system output.
+    /// Never the Apollo or our own driver, and never some other device in place of a chosen one that is unplugged.
+    nonisolated static func pickSpeakers(_ devices: [AudioDeviceInfo], preferredUID: String?, defaultUID: String?) -> AudioDeviceInfo? {
+        let candidates = devices.filter(\.canPlayChains)
+        guard let uid = preferredUID ?? defaultUID else { return nil }
+        return candidates.first { $0.uid == uid }
+    }
+
+    /// Changes the speakers: route, device, level. Turning them on also turns the host on: the monitor mix is
+    /// read in its cycle. Muting the Apollo monitors for `.speakers` is the caller's job (`HostToolbox.setSpeakers`).
+    public func updateSpeakers(_ change: (inout HostSpeakersConfig) -> Void) {
+        let old = settings.speakers
+        change(&settings.speakers)
+        settings.speakers.gainDB = min(max(settings.speakers.gainDB, HostSpeakersConfig.gainRange.lowerBound), HostSpeakersConfig.gainRange.upperBound)
+        guard settings.speakers != old else { return }
+        persist()
+        if settings.speakers.deviceUID != old.deviceUID {
+            refreshDevices()
+            // A new device: the IO is reopened on it.
+            stopSpeakersIO()
+        }
+        if old.route == settings.speakers.route, old.deviceUID == settings.speakers.deviceUID, let graphMirror {
+            // Only the level: the audio thread reads it, the graph isn't rebuilt.
+            graphMirror.gain.pointee = Self.linear(settings.speakers.gainDB)
+            return
+        }
+        if settings.speakers.route.usesSpeakers, !old.route.usesSpeakers, !isEnabled {
+            Task { await start() }
+            return
+        }
+        rebuild()
+        Task { await updateInput() }
+    }
+
+    nonisolated static func linear(_ dB: Double) -> Float { Float(pow(10, dB / 20)) }
     /// Chain latency "input → output" in milliseconds: driver, two buffers, plugins.
     public func latencyMS(_ chainID: UUID) -> Double? {
         guard let device, let chain = chain(chainID) else { return nil }
@@ -439,6 +551,8 @@ public final class AudioHost {
         loopbackIO = nil
         graphLoopback = nil
         streamPeaks = [0, 0]
+        stopSpeakersIO()
+        graphMirror = nil
         io?.setGraph(nil)
         io?.stop()
         io = nil
@@ -711,8 +825,40 @@ public final class AudioHost {
         graphChains = map
         let tap = makeLoopbackTap(for: settings.chains.filter(\.enabled))
         graphLoopback = tap
-        io.setGraph(RenderGraph(chains: built, loopback: tap))
+        let mirror = speakersActive && io.hasInput
+            ? monitorInputs.map { RenderGraph.Mirror(ring: speakersRing, inputs: $0, gain: Self.linear(settings.speakers.gainDB)) }
+            : nil
+        graphMirror = mirror
+        io.setGraph(RenderGraph(chains: built, loopback: tap, mirror: mirror))
         updateLoopbackIO()
+        updateSpeakersIO()
+    }
+
+    // MARK: - Speakers
+
+    /// The speakers' IO plays while the graph mirrors the monitor mix; it is reopened when the device changes.
+    private func updateSpeakersIO() {
+        guard io != nil, graphMirror != nil, let target = speakersDevice, let device else {
+            stopSpeakersIO()
+            return
+        }
+        if let speakersIO, speakersIO.device.uid == target.uid { return }
+        stopSpeakersIO()
+        let io = LoopbackIO(device: target, ring: speakersRing)
+        do {
+            // The speakers keep their own rate (other apps play there too): the ring resamples.
+            try io.start(rate: device.sampleRate, bufferFrames: 256, sourceBufferFrames: max(settings.bufferFrames, device.bufferFrames), matchRate: false)
+            speakersIO = io
+            speakersError = nil
+        } catch {
+            speakersError = String(localized: "Could not open \(target.name): \(String(describing: error))")
+        }
+    }
+
+    private func stopSpeakersIO() {
+        speakersIO?.stop()
+        speakersIO = nil
+        speakersPeaks = [0, 0]
     }
 
     // MARK: - Loopback driver and the Stream mix
@@ -902,7 +1048,9 @@ public final class AudioHost {
         let all = AudioDevices.all()
         apollo = all.first { $0.isApollo && !$0.inputChannels.isEmpty && !$0.outputChannels.isEmpty }
         fallbackDevices = all.filter(\.canPlayChains)
-        return Self.pickDevice(all, preferredUID: settings.fallbackOutputUID, defaultUID: AudioDevices.defaultOutputUID())
+        let defaultUID = AudioDevices.defaultOutputUID()
+        speakersDevice = Self.pickSpeakers(all, preferredUID: settings.speakers.deviceUID, defaultUID: defaultUID)
+        return Self.pickDevice(all, preferredUID: settings.fallbackOutputUID, defaultUID: defaultUID)
     }
 
     /// Follows devices being connected and disconnected, and the system output being changed.
@@ -946,7 +1094,15 @@ public final class AudioHost {
             state = .failed(Self.noDeviceMessage)
             return
         }
-        if let device, device.uid == target.uid, device.sampleRate == target.sampleRate, !isFailed { return }
+        if let device, device.uid == target.uid, device.sampleRate == target.sampleRate, !isFailed {
+            // The host stays where it is, but the speakers may have come or gone.
+            if speakersActive != (graphMirror != nil) || speakersIO.map({ $0.device.uid != speakersDevice?.uid }) == true {
+                stopSpeakersIO()
+                rebuild()
+                await updateInput()
+            }
+            return
+        }
         let rateChanged = device?.sampleRate != target.sampleRate
         closeInput()
         device = target
@@ -1057,6 +1213,11 @@ public final class AudioHost {
                     self.streamPeaks = [tap.peaks[0], tap.peaks[1]]
                     tap.peaks[0] = 0
                     tap.peaks[1] = 0
+                }
+                if let mirror = self.graphMirror {
+                    self.speakersPeaks = [mirror.peaks[0], mirror.peaks[1]]
+                    mirror.peaks[0] = 0
+                    mirror.peaks[1] = 0
                 }
                 self.load = io.load
                 self.overloads = io.overloads

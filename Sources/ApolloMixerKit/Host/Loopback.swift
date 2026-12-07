@@ -333,8 +333,9 @@ final class LoopbackRing: @unchecked Sendable {
     }
 }
 
-/// Plays the ring into the driver's hidden send device with a plain IOProc: AUHAL refuses hidden devices
-/// (kAudioUnitErr_InvalidPropertyValue on CurrentDevice), the HAL itself doesn't.
+/// Plays a ring into a device with a plain IOProc: the driver's hidden send device (AUHAL refuses hidden devices,
+/// kAudioUnitErr_InvalidPropertyValue on CurrentDevice, the HAL itself doesn't) or the speakers.
+/// The HAL mixes the IOProc with other programs playing on the same device.
 final class LoopbackIO: @unchecked Sendable {
     let ring: LoopbackRing
     let device: AudioDeviceInfo
@@ -347,11 +348,11 @@ final class LoopbackIO: @unchecked Sendable {
 
     deinit { stop() }
 
-    /// `rate` is the Apollo rate the ring holds. The device is asked to switch to it; if it runs at another rate,
-    /// the ring resamples by the ratio of the two.
-    func start(rate: Double, bufferFrames: Int, sourceBufferFrames: Int) throws {
+    /// `rate` is the Apollo rate the ring holds. With `matchRate` the device is asked to switch to it; if it runs at
+    /// another rate, the ring resamples by the ratio of the two.
+    func start(rate: Double, bufferFrames: Int, sourceBufferFrames: Int, matchRate: Bool = true) throws {
         var deviceRate = device.sampleRate
-        if deviceRate != rate {
+        if matchRate, deviceRate != rate {
             LoopbackDriver.setSampleRate(device.id, rate)
             // The change is asynchronous: give the driver a moment.
             for _ in 0..<20 {

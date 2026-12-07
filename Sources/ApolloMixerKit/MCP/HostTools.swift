@@ -90,7 +90,7 @@ public final class HostToolbox {
     // MARK: - Tool list
 
     func tools() -> [MCPTool] {
-        chainTools() + streamTools()
+        chainTools() + streamTools() + speakerTools()
     }
 
     private func chainTools() -> [MCPTool] {

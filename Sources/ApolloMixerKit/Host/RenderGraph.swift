@@ -209,12 +209,50 @@ final class RenderGraph: @unchecked Sendable {
         }
     }
 
+    /// The monitor mix for the speakers: the Apollo's `MON L/R` inputs, scaled, into a ring that the speakers' IO reads.
+    final class Mirror: @unchecked Sendable {
+        let ring: LoopbackRing
+        /// Device input channels of the monitor mix: [left, right].
+        let inputs: [Int]
+        /// Linear level; the main thread changes it without rebuilding the graph.
+        let gain = UnsafeMutablePointer<Float>.allocate(capacity: 1)
+        /// Peaks [left, right] for the UI.
+        let peaks = UnsafeMutablePointer<Float>.allocate(capacity: 2)
+
+        init(ring: LoopbackRing, inputs: [Int], gain: Float) {
+            self.ring = ring
+            self.inputs = inputs
+            self.gain.initialize(to: gain)
+            peaks.initialize(repeating: 0, count: 2)
+        }
+
+        deinit {
+            gain.deallocate()
+            peaks.deallocate()
+        }
+
+        func process(input: UnsafeMutableAudioBufferListPointer, inputValid: Bool, frames: Int) {
+            let level = gain.pointee
+            for (side, channel) in inputs.prefix(2).enumerated() {
+                var source: UnsafeMutablePointer<Float>?
+                if inputValid, channel < input.count, let data = input[channel].mData {
+                    source = data.assumingMemoryBound(to: Float.self)
+                }
+                ring.write(channel: side, from: source, gain: level, frames: frames)
+                if let source { peaks[side] = max(peaks[side], RenderGraph.peak(source, frames) * level) }
+            }
+            ring.commit(frames: frames)
+        }
+    }
+
     let chains: [Chain]
     let loopback: Loopback?
+    let mirror: Mirror?
 
-    init(chains: [Chain], loopback: Loopback? = nil) {
+    init(chains: [Chain], loopback: Loopback? = nil, mirror: Mirror? = nil) {
         self.chains = chains
         self.loopback = loopback
+        self.mirror = mirror
     }
 
     /// One cycle. `input` is all device input channels, `output` is all device output channels (already zeroed).
@@ -289,6 +327,7 @@ final class RenderGraph: @unchecked Sendable {
             }
         }
         loopback?.process(chains: chains, input: input, inputValid: inputValid, frames: frames)
+        mirror?.process(input: input, inputValid: inputValid, frames: frames)
     }
 
     static func peak(_ buffer: UnsafeMutablePointer<Float>, _ frames: Int) -> Float {

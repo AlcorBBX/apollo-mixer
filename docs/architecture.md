@@ -187,6 +187,31 @@ CPU/MIDI chains ┼→ RenderGraph.Loopback → LoopbackRing → LoopbackIO (AUH
 - MCP: `get_stream_mix`, `set_stream_mix` (enabled, gain_db, chain_devices, add + stereo/add_gain_db, source + source_gain_db/source_mute/remove).
 - Not done: Discord's voice channel sends mono by default and runs noise suppression; that is set in Discord.
 
+## Speakers (the monitor mix on a second device)
+
+```
+Apollo monitor mix → MON L/R driver inputs (2, 3) → RenderGraph.Mirror → LoopbackRing (2 ch) → LoopbackIO → speakers
+```
+
+- The Apollo driver publishes the monitor mix as the inputs `MON L`/`MON R`. The host reads them in its cycle and plays
+  them on another output device: the MacBook speakers, a USB or Bluetooth speaker, the system output.
+- `HostSettings.speakers` (`HostSpeakersConfig`): `route` — `monitors` (off), `both`, `speakers` (only the speakers);
+  `deviceUID` (`nil` = the system output); `gainDB` −60…+6. Decoded with defaults: older host.json files load.
+- `AudioHost.speakersActive`: the host is on, on the Apollo, the Apollo has `MON L/R` and the device is connected. It
+  makes `needsInput` true (the Apollo input opens, so the microphone permission is needed). `speakersProblem` says why
+  the speakers are silent.
+- `pickSpeakers` never picks the Apollo, the loopback driver, or another device in place of a chosen one that is
+  unplugged. If the system output is the Apollo and no device is chosen, the speakers stay silent.
+- `LoopbackIO` with `matchRate: false`: the speakers keep their rate (other apps play there too), the ring resamples.
+  The HAL mixes the IOProc with other programs. Level changes write `Mirror.gain`; the graph isn't rebuilt.
+- "Only speakers" mutes the Apollo MONITOR output (`outputs/4/Mute`); leaving it unmutes them
+  (`HostToolbox.setSpeakers`, shared by the UI and MCP). Not verified on hardware yet: whether `MON L/R` is taken
+  before the monitor mute and level. If the speakers go silent in "only" mode, the tap is post-mute.
+- Without the Apollo the speakers aren't used: the chains already play on the fallback output.
+- Latency: Apollo input latency + the host buffer + the ring target (host buffer + 256 + 128) + the speakers' output latency.
+- UI: the SPEAKERS block in the monitor section (OFF / ALSO / ONLY, device, level). MCP: `get_speakers`, `set_speakers`
+  (a level jump of more than 6 dB, or turning the speakers on above 0 dB, needs a human's approval).
+
 ## Output mixes and ALT monitors
 
 - Tabs above the mixer: "MIX" (the main one) and a tab for each active cue output (HP, LINE 3/4). The MIX/CUE badge

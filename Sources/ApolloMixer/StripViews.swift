@@ -425,6 +425,9 @@ struct MonitorSection: View {
             AltMonitorControl()
 
             Divider().overlay(Color.white.opacity(0.06))
+            SpeakersControl()
+
+            Divider().overlay(Color.white.opacity(0.06))
             SectionLabel(text: "HEADPHONES")
             if let hp = mixer.outputMixes.first {
                 let source = mixer.source(of: hp)
@@ -449,6 +452,93 @@ struct MonitorSection: View {
         .frame(width: 130)
         .background(RoundedRectangle(cornerRadius: 6).fill(Theme.strip))
         .agentTouch("/devices/0/outputs/")
+    }
+}
+
+/// The monitor mix on a second device (speakers): off, also, or only there (the Apollo monitors are muted).
+struct SpeakersControl: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let host = app.host
+        let speakers = host.settings.speakers
+        VStack(spacing: 6) {
+            SectionLabel(text: String(localized: "SPEAKERS"))
+            HStack(spacing: 4) {
+                ForEach(SpeakerRoute.allCases, id: \.self) { route in
+                    ChipToggle(title: Self.title(route), isOn: speakers.route == route, tint: route == .speakers ? Theme.danger : Theme.power) {
+                        HostToolbox.setSpeakers(host: host, mixer: app.mixer, route: route)
+                    }
+                    .help(Self.help(route))
+                }
+            }
+            if speakers.route.usesSpeakers {
+                Menu {
+                    Button("System output") { HostToolbox.setSpeakers(host: host, mixer: app.mixer, deviceUID: .some(nil)) }
+                    Divider()
+                    ForEach(host.fallbackDevices) { device in
+                        Button(device.name) { HostToolbox.setSpeakers(host: host, mixer: app.mixer, deviceUID: .some(device.uid)) }
+                    }
+                } label: {
+                    Text(deviceLabel)
+                        .font(.system(size: 10))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .menuStyle(.borderlessButton)
+                .controlSize(.small)
+                .help("The device that plays the monitor mix")
+
+                let range = HostSpeakersConfig.gainRange
+                HStack(spacing: 6) {
+                    Knob(value: (speakers.gainDB - range.lowerBound) / (range.upperBound - range.lowerBound), size: 24, tint: Theme.power,
+                         resetValue: -range.lowerBound / (range.upperBound - range.lowerBound)) { v in
+                        let db = range.lowerBound + v * (range.upperBound - range.lowerBound)
+                        HostToolbox.setSpeakers(host: host, mixer: app.mixer, gainDB: db.rounded(toPlaces: 1))
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("LEVEL").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.label)
+                        Text(formatDB(speakers.gainDB) + " dB")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(Theme.text)
+                    }
+                    Circle()
+                        .fill(host.speakersActive && (host.speakersPeaks.max() ?? 0) > 0.001 ? Color.green : Theme.well)
+                        .frame(width: 6, height: 6)
+                }
+                .help("Speakers level. The device's own volume (the keys on the Mac) works too.")
+                if let problem = host.speakersProblem {
+                    Text(problem)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .agentTouch(HostToolbox.speakersTouchPath)
+    }
+
+    private var deviceLabel: String {
+        let host = app.host
+        guard let uid = host.settings.speakers.deviceUID else { return String(localized: "System output") }
+        return host.fallbackDevices.first { $0.uid == uid }?.name ?? String(localized: "Disconnected device")
+    }
+
+    static func title(_ route: SpeakerRoute) -> String {
+        switch route {
+        case .monitors: String(localized: "OFF")
+        case .both: String(localized: "ALSO")
+        case .speakers: String(localized: "ONLY")
+        }
+    }
+
+    static func help(_ route: SpeakerRoute) -> String {
+        switch route {
+        case .monitors: String(localized: "The monitor mix plays only on the Apollo monitors")
+        case .both: String(localized: "The monitor mix plays on the Apollo monitors and on the speakers")
+        case .speakers: String(localized: "The monitor mix plays only on the speakers: the Apollo monitors are muted (MUTE)")
+        }
     }
 }
 

@@ -443,3 +443,19 @@
 "Without Apollo, play on" = "Without Apollo, play on";
 "System output" = "System output";
 "Disconnected device" = "Disconnected device";
+
+/* Speakers: the monitor mix on a second device */
+"SPEAKERS" = "SPEAKERS";
+"ALSO" = "ALSO";
+"ONLY" = "ONLY";
+"LEVEL" = "LEVEL";
+"The device that plays the monitor mix" = "The device that plays the monitor mix";
+"Speakers level. The device's own volume (the keys on the Mac) works too." = "Speakers level. The device's own volume (the keys on the Mac) works too.";
+"The monitor mix plays only on the Apollo monitors" = "The monitor mix plays only on the Apollo monitors";
+"The monitor mix plays on the Apollo monitors and on the speakers" = "The monitor mix plays on the Apollo monitors and on the speakers";
+"The monitor mix plays only on the speakers: the Apollo monitors are muted (MUTE)" = "The monitor mix plays only on the speakers: the Apollo monitors are muted (MUTE)";
+"The CPU host is off" = "The CPU host is off";
+"Apollo is not connected" = "Apollo is not connected";
+"This Apollo has no MON L/R inputs" = "This Apollo has no MON L/R inputs";
+"The system output is the Apollo: choose the speakers" = "The system output is the Apollo: choose the speakers";
+"The speakers device is disconnected" = "The speakers device is disconnected";

@@ -493,3 +493,19 @@
 "Without Apollo, play on" = "Без Apollo играть на";
 "System output" = "Системный выход";
 "Disconnected device" = "Отключённое устройство";
+
+/* Speakers: the monitor mix on a second device */
+"SPEAKERS" = "ДИНАМИКИ";
+"ALSO" = "ТОЖЕ";
+"ONLY" = "ТОЛЬКО";
+"LEVEL" = "УРОВЕНЬ";
+"The device that plays the monitor mix" = "Устройство, на котором играет мониторный микс";
+"Speakers level. The device's own volume (the keys on the Mac) works too." = "Уровень динамиков. Собственная громкость устройства (клавиши на Mac) тоже работает.";
+"The monitor mix plays only on the Apollo monitors" = "Мониторный микс играет только на мониторах Apollo";
+"The monitor mix plays on the Apollo monitors and on the speakers" = "Мониторный микс играет и на мониторах Apollo, и на динамиках";
+"The monitor mix plays only on the speakers: the Apollo monitors are muted (MUTE)" = "Мониторный микс играет только на динамиках: мониторы Apollo заглушены (MUTE)";
+"The CPU host is off" = "CPU-хост выключен";
+"Apollo is not connected" = "Apollo не подключён";
+"This Apollo has no MON L/R inputs" = "У этого Apollo нет входов MON L/R";
+"The system output is the Apollo: choose the speakers" = "Системный выход — это Apollo: выбери динамики";
+"The speakers device is disconnected" = "Устройство динамиков отключено";

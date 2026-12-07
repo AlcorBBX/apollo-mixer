@@ -43,6 +43,9 @@ struct ChipToggle: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 2)
                 .frame(maxWidth: .infinity, minHeight: 20)
                 .foregroundStyle(isOn ? Color.black : Theme.text)
                 .background(RoundedRectangle(cornerRadius: 4).fill(isOn ? tint : Theme.well))

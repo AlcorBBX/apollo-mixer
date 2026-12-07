@@ -14,6 +14,7 @@ works on top of the stock driver and Universal Audio software.
   headphones, monitor section (DIM, MUTE, MONO), stereo pairs, meters.
 - **UAD plugins:** inserts and Unison, a catalog with search and licenses, a plugin parameter window.
 - **Third-party plugins on the CPU:** any Audio Units in chains "Apollo input → plugins → VIRTUAL".
+- **Speakers:** the monitor mix can also play (or play only) on another output device, such as the MacBook speakers or a USB or Bluetooth speaker. It is taken from the Apollo's MON L/R inputs through the CPU host; "only speakers" mutes the Apollo monitors.
 - **MIDI instruments:** a MIDI keyboard connected to the Mac plays an AU instrument (plus effects) on the CPU; the sound arrives on a VIRTUAL strip. No microphone access is needed for that.
 - **Recording devices:** a loopback driver adds inputs that Discord, Voice Memos, OBS or Zoom pick like a microphone. "Apollo Mixer Stream" carries the Stream mix (Apollo inputs such as the vocal mic plus CPU and MIDI chains, each with its own level), and every CPU chain can have an input of its own. Installed from Settings → CPU plugins (administrator password).
   The processed signal comes back to the mixer as a VIRTUAL strip, and the plugins open their
