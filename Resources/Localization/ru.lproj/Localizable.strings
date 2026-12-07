@@ -119,7 +119,7 @@
 "%.0f%% · overloads %d" = "%.0f%% · перегрузок %d";
 "CPU load" = "Нагрузка";
 "Third-party plugin host" = "Хост сторонних плагинов";
-"A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip." = "Меньше буфер — меньше задержка, но выше нагрузка и риск щелчков. Для гитары вживую обычно 64. Буфер меняется только для Apollo Mixer, у DAW свой.\n\nВход Apollo (для macOS это «микрофон») открыт, только пока хоть один плагин в цепочке работает. Если всё в байпасе, цепочки выключены или пусты, вход закрывается через 2 секунды; полоса VIRTUAL при этом молчит, сухой сигнал остаётся на полосе входа.";
+"A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip.\n\nWithout the Apollo the host keeps working on the output chosen above: MIDI instruments and the Stream mix play there, chains fed by the Apollo inputs wait for it. Connecting or disconnecting the Apollo switches the host on the fly." = "Меньше буфер — меньше задержка, но выше нагрузка и риск щелчков. Для гитары вживую обычно 64. Буфер меняется только для Apollo Mixer, у DAW свой.\n\nВход Apollo (для macOS это «микрофон») открыт, только пока хоть один плагин в цепочке работает. Если всё в байпасе, цепочки выключены или пусты, вход закрывается через 2 секунды; полоса VIRTUAL при этом молчит, сухой сигнал остаётся на полосе входа.\n\nБез Apollo хост продолжает работать на выходе, выбранном выше: MIDI-инструменты и Stream-микс играют туда, цепочки со входов Apollo ждут его. Подключение и отключение Apollo переключает хост на ходу.";
 
 /* ContentView */
 "Connecting to UA Mixer Engine…" = "Подключение к UA Mixer Engine…";
@@ -329,7 +329,6 @@
 /* AudioHost */
 "Apollo was not found among the audio devices" = "Apollo не найден среди аудиоустройств";
 "No access to the inputs: System Settings → Privacy → Microphone → Apollo Mixer" = "Нет доступа к входам: Системные настройки → Конфиденциальность → Микрофон → Apollo Mixer";
-"Could not open Apollo: %@" = "Не удалось открыть Apollo: %@";
 "%@: this is not an Audio Unit" = "%@: это не Audio Unit";
 "the plugin has no audio output" = "у плагина нет аудиовыхода";
 "the plugin accepts neither stereo nor mono" = "плагин не принимает ни стерео, ни моно";
@@ -481,3 +480,16 @@
 "Inputs" = "Входы";
 "Recording devices" = "Устройства записи";
 "The driver adds inputs to macOS that any app records like a microphone: “Apollo Mixer Stream” carries the Stream mix (the strip after the CPU chains), and every CPU chain can have an input of its own. In Discord, turn off noise suppression and echo cancellation for music.\n\nInstalling needs the administrator password; the sound of every program stops for a second while Core Audio restarts." = "Драйвер добавляет в macOS входы, которые любое приложение записывает как микрофон: в «Apollo Mixer Stream» идёт микс Stream (полоса после CPU-цепочек), а у каждой CPU-цепочки может быть свой вход. Для музыки в Discord выключи шумоподавление и эхоподавление.\n\nДля установки нужен пароль администратора; звук во всех программах пропадёт на секунду, пока перезапускается Core Audio.";
+
+/* Playing without the Apollo */
+"Could not open %@: %@" = "Не удалось открыть %@: %@";
+"No audio output device: the host waits for one to be connected" = "Нет устройства вывода звука: хост ждёт, пока оно появится";
+"Apollo is not connected: the instrument plays on “%@” and moves to VIRTUAL 1/2 by itself once the Apollo is connected." = "Apollo не подключён: инструмент играет на «%@» и сам переедет на VIRTUAL 1/2, когда Apollo подключится.";
+"the system output" = "системный выход";
+"Apollo is not connected: the chain plays here and goes back to %@ once it is" = "Apollo не подключён: цепочка играет сюда и вернётся на %@, когда он подключится";
+"WAITS FOR APOLLO" = "ЖДЁТ APOLLO";
+"This chain is fed by the Apollo inputs: it is silent until the Apollo is connected" = "Цепочка получает звук со входов Apollo: она молчит, пока Apollo не подключён";
+"%@ (Apollo is not connected)" = "%@ (Apollo не подключён)";
+"Without Apollo, play on" = "Без Apollo играть на";
+"System output" = "Системный выход";
+"Disconnected device" = "Отключённое устройство";

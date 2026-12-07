@@ -111,7 +111,7 @@
 "%.0f%% · overloads %d" = "%.0f%% · overloads %d";
 "CPU load" = "CPU load";
 "Third-party plugin host" = "Third-party plugin host";
-"A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip." = "A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip.";
+"A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip.\n\nWithout the Apollo the host keeps working on the output chosen above: MIDI instruments and the Stream mix play there, chains fed by the Apollo inputs wait for it. Connecting or disconnecting the Apollo switches the host on the fly." = "A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip.\n\nWithout the Apollo the host keeps working on the output chosen above: MIDI instruments and the Stream mix play there, chains fed by the Apollo inputs wait for it. Connecting or disconnecting the Apollo switches the host on the fly.";
 "Connecting to UA Mixer Engine…" = "Connecting to UA Mixer Engine…";
 "No connection to UA Mixer Engine" = "No connection to UA Mixer Engine";
 "The Engine must be running (port 127.0.0.1:4710). UA Connect or UAD Console usually starts it." = "The Engine must be running (port 127.0.0.1:4710). UA Connect or UAD Console usually starts it.";
@@ -297,7 +297,6 @@
 "invalid JSON: %@" = "invalid JSON: %@";
 "Apollo was not found among the audio devices" = "Apollo was not found among the audio devices";
 "No access to the inputs: System Settings → Privacy → Microphone → Apollo Mixer" = "No access to the inputs: System Settings → Privacy → Microphone → Apollo Mixer";
-"Could not open Apollo: %@" = "Could not open Apollo: %@";
 "%@: this is not an Audio Unit" = "%@: this is not an Audio Unit";
 "the plugin has no audio output" = "the plugin has no audio output";
 "the plugin accepts neither stereo nor mono" = "the plugin accepts neither stereo nor mono";
@@ -431,3 +430,16 @@
 "Inputs" = "Inputs";
 "Recording devices" = "Recording devices";
 "The driver adds inputs to macOS that any app records like a microphone: “Apollo Mixer Stream” carries the Stream mix (the strip after the CPU chains), and every CPU chain can have an input of its own. In Discord, turn off noise suppression and echo cancellation for music.\n\nInstalling needs the administrator password; the sound of every program stops for a second while Core Audio restarts." = "The driver adds inputs to macOS that any app records like a microphone: “Apollo Mixer Stream” carries the Stream mix (the strip after the CPU chains), and every CPU chain can have an input of its own. In Discord, turn off noise suppression and echo cancellation for music.\n\nInstalling needs the administrator password; the sound of every program stops for a second while Core Audio restarts.";
+
+/* Playing without the Apollo */
+"Could not open %@: %@" = "Could not open %@: %@";
+"No audio output device: the host waits for one to be connected" = "No audio output device: the host waits for one to be connected";
+"Apollo is not connected: the instrument plays on “%@” and moves to VIRTUAL 1/2 by itself once the Apollo is connected." = "Apollo is not connected: the instrument plays on “%@” and moves to VIRTUAL 1/2 by itself once the Apollo is connected.";
+"the system output" = "the system output";
+"Apollo is not connected: the chain plays here and goes back to %@ once it is" = "Apollo is not connected: the chain plays here and goes back to %@ once it is";
+"WAITS FOR APOLLO" = "WAITS FOR APOLLO";
+"This chain is fed by the Apollo inputs: it is silent until the Apollo is connected" = "This chain is fed by the Apollo inputs: it is silent until the Apollo is connected";
+"%@ (Apollo is not connected)" = "%@ (Apollo is not connected)";
+"Without Apollo, play on" = "Without Apollo, play on";
+"System output" = "System output";
+"Disconnected device" = "Disconnected device";

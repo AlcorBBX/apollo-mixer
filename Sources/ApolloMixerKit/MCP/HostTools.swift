@@ -51,7 +51,7 @@ public final class HostToolbox {
 
     /// The mixer strip that receives a device output channel (VIRTUAL 3 → the "VIRTUAL 3" strip).
     public static func mixerStrip(forOutput channel: Int, host: AudioHost, mixer: MixerState) -> Int? {
-        guard let device = host.device ?? AudioDevices.apollo(), device.outputChannels.indices.contains(channel) else { return nil }
+        guard let device = host.apollo, device.outputChannels.indices.contains(channel) else { return nil }
         let name = device.outputChannels[channel]
         return mixer.childIndices(of: "/devices/0/inputs").first { mixer.string("/devices/0/inputs/\($0)/Name") == name }
     }
@@ -67,7 +67,7 @@ public final class HostToolbox {
     /// VIRTUAL pairs (number of the left output channel) whose mixer strip is enabled and which aren't taken
     /// by other chains.
     public static func activeFreeVirtualPairs(host: AudioHost, mixer: MixerState, excluding chainID: UUID? = nil) -> [Int] {
-        guard let device = host.device ?? AudioDevices.apollo() else { return [] }
+        guard let device = host.apollo else { return [] }
         let used = Set(host.chains.filter { $0.id != chainID }.flatMap(\.outputs))
         return device.outputChannels.indices.filter { index in
             index + 1 < device.outputChannels.count
@@ -154,7 +154,7 @@ public final class HostToolbox {
                 if let gain { parts.append("level \(MixerToolbox.db(gain))") }
                 var newOutputs: [Int]?
                 if let name = args["output"]?.stringValue {
-                    guard let device = self.host.device ?? AudioDevices.apollo(),
+                    guard let device = self.host.apollo,
                           let index = Self.channelIndex(name, in: device.outputChannels), index + 1 < device.outputChannels.count else {
                         throw ToolError("Output “\(name)” not found.")
                     }
@@ -308,7 +308,7 @@ public final class HostToolbox {
     // MARK: - Snapshot
 
     func snapshot() -> JSONValue {
-        let device = host.device ?? AudioDevices.apollo()
+        let device = host.apollo
         var result: [String: JSONValue] = [
             "enabled": .bool(host.isEnabled),
             "running": .bool(host.isRunning),
@@ -317,6 +317,8 @@ public final class HostToolbox {
             "overloads": .number(Double(host.overloads)),
         ]
         if case .failed(let reason) = host.state { result["error"] = .string(reason) }
+        result["apollo_connected"] = .bool(host.apollo != nil)
+        if let playing = host.device { result["plays_on"] = .string(playing.name) }
         if let device {
             result["device_inputs"] = .array(device.inputChannels.map { .string(Self.shortName($0)) })
             result["device_outputs"] = .array(device.outputChannels.map(JSONValue.string))
@@ -327,9 +329,10 @@ public final class HostToolbox {
                 "id": .string(chain.id.uuidString),
                 "name": .string(chain.name),
                 "input": .string(chain.midi.map { "MIDI: " + host.midiLabel($0) } ?? host.channelLabel(chain.inputs, output: false)),
-                "output": .string(host.channelLabel(chain.outputs, output: true)),
+                "output": .string(host.outputLabel(chain)),
                 "output_active": Self.outputActive(chain.outputs, host: host, mixer: mixer).map(JSONValue.bool) ?? .null,
                 "enabled": .bool(chain.enabled),
+                "waits_for_apollo": .bool(host.waitsForApollo(chain)),
                 "gain_db": .number(Self.round(chain.gainDB)),
                 "plugins": .array(chain.plugins.enumerated().map { index, slot in
                     var plugin: [String: JSONValue] = [
@@ -362,7 +365,7 @@ public final class HostToolbox {
     // MARK: - Actions
 
     private func createChain(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
-        guard let device = host.device ?? AudioDevices.apollo() else { throw ToolError("Apollo was not found among the audio devices.") }
+        guard let device = host.apollo else { return try createChainWithoutApollo(args, client: client) }
         let inputName = args["input"]?.stringValue
         let midiName = args["midi"]?.stringValue
         guard (inputName == nil) != (midiName == nil) else { throw ToolError("Pass either input (an Apollo input) or midi (a MIDI device).") }
@@ -419,6 +422,31 @@ public final class HostToolbox {
         if Self.outputActive(outputs, host: host, mixer: mixer) == false { result["warning"] = .string(Self.inactiveOutputHint) }
         if midi != nil { result["next"] = .string("Add an instrument: list_cpu_plugins instruments=true, then add_cpu_plugin.") }
         return .object(result)
+    }
+
+    /// Without the Apollo only a MIDI chain makes sense: it plays on the fallback output now
+    /// and on VIRTUAL 1/2 once the Apollo is connected.
+    private func createChainWithoutApollo(_ args: [String: JSONValue], client: String) throws -> JSONValue {
+        guard let midiName = args["midi"]?.stringValue, args["input"] == nil else {
+            throw ToolError("Apollo is not connected: audio chains need its inputs. A MIDI chain (midi) works without it and plays on the Mac's output.")
+        }
+        let source = try midiDevice(midiName)
+        let midi = HostMIDISource(device: source?.id, deviceName: source?.name,
+                                  channel: try args["midi_channel"]?.doubleValue.map(Self.midiChannel) ?? nil)
+        let name = args["name"]?.stringValue ?? (midi.deviceName ?? "MIDI")
+        let summary = "CPU: new chain \(name) (MIDI \(host.midiLabel(midi)))"
+        if let refusal = agent.writeRefusal() {
+            agent.record(AgentAction(client: client, tool: "create_cpu_chain", summary: summary, outcome: .refused(refusal)))
+            throw ToolError(refusal)
+        }
+        let id = Self.createChain(host: host, mixer: mixer, name: name, inputs: [], outputs: AudioHost.defaultOutputs, midi: midi)
+        agent.record(AgentAction(client: client, tool: "create_cpu_chain", summary: summary), paths: [Self.touchPath(id)])
+        return .object([
+            "ok": .bool(true), "id": .string(id.uuidString), "name": .string(name),
+            "plays_on": .string(host.device?.name ?? "the system output"),
+            "note": .string("Apollo is not connected: the chain plays on the Mac's output and moves to VIRTUAL 1/2 when the Apollo is connected."),
+            "next": .string("Add an instrument: list_cpu_plugins instruments=true, then add_cpu_plugin."),
+        ])
     }
 
     /// A MIDI device by name; `nil` means all devices ("all", "any", "*").

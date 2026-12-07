@@ -138,7 +138,7 @@ struct AddStreamSourceMenu: View {
 
     var body: some View {
         let host = app.host
-        let inputs = (host.device ?? AudioDevices.apollo())?.inputChannels ?? []
+        let inputs = (host.apollo)?.inputChannels ?? []
         let used = Set(host.settings.stream.sources.compactMap(\.chain))
         Menu {
             Section("Apollo inputs") {

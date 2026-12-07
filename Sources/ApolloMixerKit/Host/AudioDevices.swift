@@ -16,6 +16,12 @@ public struct AudioDeviceInfo: Sendable, Equatable, Identifiable {
 
     /// Universal Audio driver (Thunderbolt or USB).
     public var isApollo: Bool { uid.hasPrefix("com_uaudio_driver") || name.hasPrefix("Universal Audio") }
+
+    /// A device of our own loopback driver: never a place to play the chains to.
+    public var isLoopback: Bool { uid.hasPrefix(LoopbackDriver.uidPrefix) }
+
+    /// Can stand in for the Apollo when it isn't connected: has outputs and isn't the Apollo or our driver.
+    public var canPlayChains: Bool { !outputChannels.isEmpty && !isApollo && !isLoopback }
 }
 
 public enum AudioDevices {
@@ -30,6 +36,14 @@ public enum AudioDevices {
 
     public static func apollo() -> AudioDeviceInfo? {
         all().first { $0.isApollo && !$0.inputChannels.isEmpty && !$0.outputChannels.isEmpty }
+    }
+
+    /// UID of the system output device (System Settings → Sound → Output).
+    public static func defaultOutputUID() -> String? {
+        var id = AudioObjectID(kAudioObjectUnknown)
+        guard get(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, &id) == noErr,
+              id != kAudioObjectUnknown else { return nil }
+        return string(id, kAudioDevicePropertyDeviceUID)
     }
 
     public static func info(_ id: AudioObjectID) -> AudioDeviceInfo? {

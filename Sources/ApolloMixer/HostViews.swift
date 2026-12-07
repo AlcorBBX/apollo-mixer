@@ -34,7 +34,14 @@ struct HostChainStrip: View {
                     } else {
                         routeLine(String(localized: "INPUT"), app.host.channelLabel(chain.inputs, output: false))
                     }
-                    routeLine(String(localized: "OUTPUT"), app.host.channelLabel(chain.outputs, output: true))
+                    routeLine(String(localized: "OUTPUT"), host.outputLabel(chain))
+                        .help(host.onApollo || host.device == nil ? "" : String(localized: "Apollo is not connected: the chain plays here and goes back to \(host.channelLabel(chain.outputs, output: true)) once it is"))
+                    if host.waitsForApollo(chain) {
+                        Text("WAITS FOR APOLLO")
+                            .font(.system(size: 8, weight: .heavy))
+                            .foregroundStyle(.orange)
+                            .help("This chain is fed by the Apollo inputs: it is silent until the Apollo is connected")
+                    }
                     if let device = host.recordingDevice(for: chainID) {
                         routeLine(String(localized: "REC"), device.replacingOccurrences(of: "Apollo Mixer – ", with: ""))
                             .help(String(localized: "Other apps record this chain from the “\(device)” input"))
@@ -340,13 +347,14 @@ struct NewChainSheet: View {
     @State private var midiChannel = 0
 
     var body: some View {
-        let device = app.host.device ?? AudioDevices.apollo()
+        let device = app.host.apollo
         let inputs = device?.inputChannels ?? []
         let outputs = device?.outputChannels ?? []
         VStack(alignment: .leading, spacing: 14) {
             Text("New third-party plugin chain").font(.headline)
             Picker("Source", selection: $source) {
-                Text("Apollo input").tag(Source.audio)
+                // Audio chains are fed by the Apollo inputs: without it only an instrument can be made.
+                if device != nil { Text("Apollo input").tag(Source.audio) }
                 Text("MIDI instrument").tag(Source.midi)
             }
             .pickerStyle(.segmented)
@@ -380,15 +388,20 @@ struct NewChainSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Picker("Output (stereo)", selection: $output) {
-                    ForEach(Array(stride(from: 0, to: max(0, outputs.count - 1), by: 2)), id: \.self) { index in
-                        let off = HostToolbox.outputActive([index, index + 1], host: app.host, mixer: app.mixer) == false
-                        Text("\(outputs[index]) / \(outputs[index + 1])" + (off ? String(localized: " — off in Apollo") : "")).tag(index)
+                if device != nil {
+                    Picker("Output (stereo)", selection: $output) {
+                        ForEach(Array(stride(from: 0, to: max(0, outputs.count - 1), by: 2)), id: \.self) { index in
+                            let off = HostToolbox.outputActive([index, index + 1], host: app.host, mixer: app.mixer) == false
+                            Text("\(outputs[index]) / \(outputs[index + 1])" + (off ? String(localized: " — off in Apollo") : "")).tag(index)
+                        }
                     }
                 }
             }
             if device == nil {
-                Text("Apollo was not found among the audio devices.").foregroundStyle(Theme.danger)
+                Text(String(localized: "Apollo is not connected: the instrument plays on “\(app.host.device?.name ?? String(localized: "the system output"))” and moves to VIRTUAL 1/2 by itself once the Apollo is connected."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
@@ -407,13 +420,17 @@ struct NewChainSheet: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(device == nil || outputs.count < 2)
+                .disabled(device == nil ? source == .audio : outputs.count < 2)
             }
         }
         .padding(20)
         .frame(width: 440)
         .onAppear {
             app.host.refreshMIDISources()
+            if device == nil {
+                source = .midi
+                output = AudioHost.defaultOutputs[0]
+            }
             if let active = HostToolbox.activeFreeVirtualPairs(host: app.host, mixer: app.mixer).first {
                 output = active
             } else if let virtual = outputs.firstIndex(where: { $0.hasPrefix("VIRTUAL") }) {
@@ -534,14 +551,27 @@ struct HostSettingsView: View {
                     }
                 }
                 if let device = host.device {
-                    LabeledContent("Device", value: device.name)
+                    LabeledContent("Device", value: host.onApollo ? device.name : String(localized: "\(device.name) (Apollo is not connected)"))
                     LabeledContent("Driver latency", value: String(localized: "input \(device.inputLatency), output \(device.outputLatency) samples"))
+                }
+                Picker("Without Apollo, play on", selection: Binding(
+                    get: { host.settings.fallbackOutputUID },
+                    set: { host.setFallbackOutput($0) }
+                )) {
+                    Text("System output").tag(String?.none)
+                    ForEach(host.fallbackDevices) { device in
+                        Text(device.name).tag(Optional(device.uid))
+                    }
+                    // The chosen device is unplugged now: keep it in the list, it is used again once it's back.
+                    if let uid = host.settings.fallbackOutputUID, !host.fallbackDevices.contains(where: { $0.uid == uid }) {
+                        Text("Disconnected device").tag(Optional(uid))
+                    }
                 }
                 LabeledContent("CPU load", value: String(format: String(localized: "%.0f%% · overloads %d"), host.load * 100, host.overloads))
             } header: {
                 Text("Third-party plugin host")
             } footer: {
-                Text("A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip.")
+                Text("A smaller buffer means lower latency but higher load and a risk of clicks. For live guitar, 64 is usually right. The buffer changes only for Apollo Mixer; a DAW has its own.\n\nThe Apollo input (macOS sees it as a “microphone”) is open only while at least one plugin in a chain is active. If everything is bypassed, chains are off or empty, the input closes after 2 seconds; the VIRTUAL strip then goes silent, and the dry signal stays on the input strip.\n\nWithout the Apollo the host keeps working on the output chosen above: MIDI instruments and the Stream mix play there, chains fed by the Apollo inputs wait for it. Connecting or disconnecting the Apollo switches the host on the fly.")
             }
             RecordingDevicesSection()
         }

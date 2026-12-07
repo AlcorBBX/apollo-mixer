@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import AudioToolbox
+import CoreAudio
 import Foundation
 import Observation
 
@@ -86,6 +87,8 @@ public struct HostSettings: Codable, Equatable, Sendable {
     public var running = false
     public var chains: [HostChainConfig] = []
     public var stream = HostStreamConfig()
+    /// Where the chains play while the Apollo isn't connected: a device UID, `nil` for the system output.
+    public var fallbackOutputUID: String?
 
     public init() {}
 
@@ -96,12 +99,17 @@ public struct HostSettings: Codable, Equatable, Sendable {
         running = try container.decodeIfPresent(Bool.self, forKey: .running) ?? false
         chains = try container.decodeIfPresent([HostChainConfig].self, forKey: .chains) ?? []
         stream = try container.decodeIfPresent(HostStreamConfig.self, forKey: .stream) ?? HostStreamConfig()
+        fallbackOutputUID = try container.decodeIfPresent(String.self, forKey: .fallbackOutputUID)
     }
 }
 
 /// Host for third-party AU plugins. Apollo can't load them into its DSP, so the input sound
 /// is taken from the driver, processed on the CPU and returned on the VIRTUAL channels,
 /// which show up in the mixer as ordinary strips.
+///
+/// Without the Apollo the host keeps working on another output device (the system one or the chosen one):
+/// MIDI chains and the Stream mix play there, audio chains wait for the Apollo. Connecting or disconnecting
+/// a device moves the host over on the fly; channel numbers in the chains always mean the Apollo layout.
 @MainActor
 @Observable
 public final class AudioHost {
@@ -115,7 +123,12 @@ public final class AudioHost {
 
     public private(set) var state: State = .stopped
     public private(set) var settings = HostSettings()
+    /// The device the host plays to now: the Apollo or the fallback output.
     public private(set) var device: AudioDeviceInfo?
+    /// The connected Apollo, if any: its channel names give meaning to the chains' channel numbers.
+    public private(set) var apollo: AudioDeviceInfo?
+    /// Output devices that can stand in for the Apollo.
+    public private(set) var fallbackDevices: [AudioDeviceInfo] = []
     public private(set) var pluginErrors: [UUID: String] = [:]
     /// Plugins that are being created right now.
     public private(set) var loading: Set<UUID> = []
@@ -153,13 +166,21 @@ public final class AudioHost {
     @ObservationIgnored private var graphLoopback: RenderGraph.Loopback?
     /// The device list last sent to the driver: sent again only when it changes.
     @ObservationIgnored private var publishedDevices: [LoopbackDriver.Device]?
+    /// Pending reaction to a change in the system's device list.
+    @ObservationIgnored private var deviceCheckTask: Task<Void, Never>?
+    @ObservationIgnored private var watchingDevices = false
 
     public init(storeURL: URL = AudioHost.defaultStoreURL) {
         self.storeURL = storeURL
         if let data = try? Data(contentsOf: storeURL), let saved = try? JSONDecoder().decode(HostSettings.self, from: data) {
             settings = saved
         }
+        refreshDevices()
+        watchDevices()
     }
+
+    /// Outputs of a chain created while the Apollo isn't connected: VIRTUAL 1/2 once it is.
+    public static let defaultOutputs = [4, 5]
 
     public static var defaultStoreURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -176,7 +197,7 @@ public final class AudioHost {
     /// Empty chains and chains where everything is bypassed don't change the sound, so we don't hold
     /// the input (and with it the microphone access). MIDI chains don't need the input.
     public var needsInput: Bool {
-        settings.chains.contains { !$0.isMIDI && isActive($0) }
+        onApollo && settings.chains.contains { !$0.isMIDI && isActive($0) }
             || (streamActive && settings.stream.sources.contains { !$0.mute && $0.chain == nil && !$0.inputs.isEmpty })
     }
 
@@ -201,8 +222,15 @@ public final class AudioHost {
     }
 
     private func isActive(_ chain: HostChainConfig) -> Bool {
-        settings.running && chain.enabled && chain.plugins.contains { !$0.bypass && units[$0.id] != nil }
+        settings.running && chain.enabled && (chain.isMIDI || onApollo)
+            && chain.plugins.contains { !$0.bypass && units[$0.id] != nil }
     }
+
+    /// The host plays to the Apollo (not to a fallback device).
+    public var onApollo: Bool { device?.isApollo == true }
+
+    /// An audio chain is fed by the Apollo inputs: without the Apollo it stays silent.
+    public func waitsForApollo(_ chain: HostChainConfig) -> Bool { !chain.isMIDI && device != nil && !onApollo }
 
     /// How long to wait before closing the input once it's no longer needed: a quick bypass back and forth
     /// shouldn't poke the device.
@@ -212,7 +240,7 @@ public final class AudioHost {
 
     /// "MIC/LINE/HIZ 1" or "VIRTUAL 1/2" by device channel numbers.
     public func channelLabel(_ channels: [Int], output: Bool) -> String {
-        let names = (device ?? AudioDevices.apollo()).map { output ? $0.outputChannels : $0.inputChannels } ?? []
+        let names = apollo.map { output ? $0.outputChannels : $0.inputChannels } ?? []
         let labels = channels.map { names.indices.contains($0) ? names[$0] : "\($0 + 1)" }
         guard labels.count == 2 else { return labels.first ?? "—" }
         // «VIRTUAL 1» + «VIRTUAL 2» → «VIRTUAL 1/2».
@@ -223,12 +251,43 @@ public final class AudioHost {
 
     public func chain(_ id: UUID) -> HostChainConfig? { settings.chains.first { $0.id == id } }
 
+    /// Where the chain is heard now: its Apollo channels, or the fallback device's name.
+    public func outputLabel(_ chain: HostChainConfig) -> String {
+        if let device, !onApollo { return device.name }
+        return channelLabel(chain.outputs, output: true)
+    }
+
+    /// Output channels of the device the chain plays to now. On a fallback device every chain plays to its first
+    /// pair: the Apollo channel numbers mean nothing there.
+    nonisolated static func playbackOutputs(_ outputs: [Int], onApollo: Bool, deviceOutputs: Int) -> [Int] {
+        if onApollo { return outputs }
+        return Array(0..<min(2, deviceOutputs))
+    }
+
+    /// The device the host should play to: the Apollo if it's connected, otherwise the chosen output,
+    /// otherwise the system output, otherwise any output that isn't ours.
+    nonisolated static func pickDevice(_ devices: [AudioDeviceInfo], preferredUID: String?, defaultUID: String?) -> AudioDeviceInfo? {
+        if let apollo = devices.first(where: { $0.isApollo && !$0.inputChannels.isEmpty && !$0.outputChannels.isEmpty }) {
+            return apollo
+        }
+        let candidates = devices.filter(\.canPlayChains)
+        if let uid = preferredUID, let chosen = candidates.first(where: { $0.uid == uid }) { return chosen }
+        if let uid = defaultUID, let system = candidates.first(where: { $0.uid == uid }) { return system }
+        return candidates.first
+    }
+
+    /// Chooses the device to play to when the Apollo isn't connected. `nil` is the system output.
+    public func setFallbackOutput(_ uid: String?) {
+        settings.fallbackOutputUID = uid
+        persist()
+        Task { await devicesChanged() }
+    }
     /// Chain latency "input → output" in milliseconds: driver, two buffers, plugins.
     public func latencyMS(_ chainID: UUID) -> Double? {
         guard let device, let chain = chain(chainID) else { return nil }
         let buffer = max(settings.bufferFrames, device.bufferFrames)
         // A MIDI chain has no audio input: MIDI arrives at the next cycle, then one output buffer and the driver.
-        let frames = chain.isMIDI
+        let frames = chain.isMIDI || !onApollo
             ? Double(device.outputLatency + 2 * buffer)
             : Double(device.inputLatency + device.outputLatency + 2 * buffer)
         let plugins = chain.plugins.filter { !$0.bypass }.compactMap { units[$0.id]?.auAudioUnit.latency }.reduce(0, +)
@@ -241,13 +300,15 @@ public final class AudioHost {
     /// is opened only when there is at least one running plugin.
     public func start() async {
         guard !isEnabled || state == .stopped || isFailed else { return }
-        guard let apollo = AudioDevices.apollo() else {
-            state = .failed(String(localized: "Apollo was not found among the audio devices"))
-            return
-        }
-        device = AudioDevices.info(apollo.id) ?? apollo
+        watchDevices()
         settings.running = true
         persist()
+        guard let target = refreshDevices() else {
+            // Stays on: the host comes up by itself as soon as an output device appears.
+            state = .failed(Self.noDeviceMessage)
+            return
+        }
+        device = target
         if !isRunning { state = .idle }
         refreshLoopback()
         for chain in settings.chains {
@@ -260,6 +321,8 @@ public final class AudioHost {
     }
 
     public func stop(remember: Bool = true) {
+        deviceCheckTask?.cancel()
+        deviceCheckTask = nil
         captureStates()
         closeInput()
         stopMIDI()
@@ -317,8 +380,8 @@ public final class AudioHost {
         guard !opening, io == nil else { return }
         opening = true
         defer { opening = false }
-        guard let apollo = AudioDevices.apollo() else {
-            state = .failed(String(localized: "Apollo was not found among the audio devices"))
+        guard let target = device else {
+            state = .failed(Self.noDeviceMessage)
             return
         }
         let withInput = needsInput
@@ -329,19 +392,20 @@ public final class AudioHost {
             }
         }
         // While we waited for the reply, everything could have been turned off.
-        guard needsDevice, io == nil else {
-            if io == nil { state = .idle }
+        // The device could have been switched too: the next updateInput() opens the new one.
+        guard needsDevice, io == nil, device?.uid == target.uid else {
+            if io == nil, !isFailed { state = .idle }
             return
         }
-        let io = HALIO(device: apollo, input: withInput && needsInput)
+        let io = HALIO(device: target, input: withInput && needsInput)
         do {
             try io.start(bufferFrames: settings.bufferFrames)
         } catch {
-            state = .failed(String(localized: "Could not open Apollo: \(String(describing: error))"))
+            state = .failed(String(localized: "Could not open \(target.name): \(String(describing: error))"))
             return
         }
         self.io = io
-        device = AudioDevices.info(apollo.id) ?? apollo
+        device = AudioDevices.info(target.id) ?? target
         state = .running
         rebuild()
         startMeters()
@@ -639,7 +703,8 @@ public final class AudioHost {
                 let outputChannels = Int(au.outputBusses[0].format.channelCount)
                 return RenderGraph.Stage(unit: unit.audioUnit, hasInput: au.inputBusses.count > 0, inputChannels: max(1, inputChannels), outputChannels: max(1, min(2, outputChannels)), bypass: flag, acceptsMIDI: slot.acceptsMIDI)
             }
-            let chain = RenderGraph.Chain(inputs: config.inputs, outputs: config.outputs, stages: stages, gain: Float(pow(10, config.gainDB / 20)), midi: midi)
+            let outputs = Self.playbackOutputs(config.outputs, onApollo: onApollo, deviceOutputs: io.device.outputChannels.count)
+            let chain = RenderGraph.Chain(inputs: config.inputs, outputs: outputs, stages: stages, gain: Float(pow(10, config.gainDB / 20)), midi: midi)
             built.append(chain)
             map[config.id] = chain
         }
@@ -785,7 +850,7 @@ public final class AudioHost {
     /// "ANALOG 2", "S/PDIF L/R" or the chain name.
     public func streamSourceLabel(_ source: StreamSource) -> String {
         if let id = source.chain { return chain(id)?.name ?? String(localized: "deleted chain") }
-        let names = (device ?? AudioDevices.apollo())?.inputChannels ?? []
+        let names = apollo?.inputChannels ?? []
         let labels = source.inputs.map { names.indices.contains($0) ? HostToolbox.shortName(names[$0]) : "\($0 + 1)" }
         guard labels.count == 2 else { return labels.first ?? "—" }
         let a = labels[0].split(separator: " "), b = labels[1].split(separator: " ")
@@ -821,10 +886,96 @@ public final class AudioHost {
         for _ in 0..<24 {
             try? await Task.sleep(for: .milliseconds(500))
             loopback = LoopbackDriver.status()
-            if loopback.ready == wantLoaded, AudioDevices.apollo() != nil { break }
+            if loopback.ready == wantLoaded, refreshDevices() != nil { break }
         }
         syncLoopbackDevices()
         if wasEnabled { await start() }
+    }
+
+    // MARK: - Devices
+
+    static var noDeviceMessage: String { String(localized: "No audio output device: the host waits for one to be connected") }
+
+    /// Re-reads the device list and returns the device the host should play to.
+    @discardableResult
+    private func refreshDevices() -> AudioDeviceInfo? {
+        let all = AudioDevices.all()
+        apollo = all.first { $0.isApollo && !$0.inputChannels.isEmpty && !$0.outputChannels.isEmpty }
+        fallbackDevices = all.filter(\.canPlayChains)
+        return Self.pickDevice(all, preferredUID: settings.fallbackOutputUID, defaultUID: AudioDevices.defaultOutputUID())
+    }
+
+    /// Follows devices being connected and disconnected, and the system output being changed.
+    private func watchDevices() {
+        guard !watchingDevices else { return }
+        watchingDevices = true
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
+            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.scheduleDeviceCheck() }
+            }
+        }
+    }
+
+    /// Core Audio sends a burst of notifications for one plug-in: react once they settle.
+    private func scheduleDeviceCheck() {
+        deviceCheckTask?.cancel()
+        deviceCheckTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            // The UA driver publishes the device before its channels: wait for them a little.
+            for _ in 0..<10 {
+                guard !Task.isCancelled else { return }
+                let pending = AudioDevices.all().contains { $0.isApollo && ($0.inputChannels.isEmpty || $0.outputChannels.isEmpty) }
+                guard pending else { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard !Task.isCancelled else { return }
+            await self.devicesChanged()
+        }
+    }
+
+    /// Moves the host to the device it should play to now, without turning it off: plugins stay loaded,
+    /// only the I/O is reopened (and the plugins are reconfigured if the sample rate differs).
+    func devicesChanged() async {
+        let target = refreshDevices()
+        guard isEnabled, state != .stopped else { return }
+        guard let target else {
+            closeInput()
+            device = nil
+            state = .failed(Self.noDeviceMessage)
+            return
+        }
+        if let device, device.uid == target.uid, device.sampleRate == target.sampleRate, !isFailed { return }
+        let rateChanged = device?.sampleRate != target.sampleRate
+        closeInput()
+        device = target
+        if isFailed { state = .idle }
+        if rateChanged { reconfigureUnits(sampleRate: target.sampleRate) }
+        // Plugins that couldn't be created without a device are created now.
+        for chain in settings.chains {
+            for plugin in chain.plugins where units[plugin.id] == nil {
+                await instantiate(plugin)
+            }
+        }
+        refreshLoopback()
+        updateMIDI()
+        await updateInput()
+    }
+
+    /// The I/O is closed: no render is in flight, so the plugins can be reallocated at the new rate.
+    private func reconfigureUnits(sampleRate: Double) {
+        for chain in settings.chains {
+            for slot in chain.plugins {
+                guard let au = units[slot.id]?.auAudioUnit else { continue }
+                do {
+                    try Self.configure(au, sampleRate: sampleRate)
+                } catch {
+                    release(slot.id)
+                    pluginErrors[slot.id] = "\(slot.name): \(String(describing: error))"
+                }
+            }
+        }
     }
 
     // MARK: - MIDI

@@ -88,3 +88,52 @@ import Testing
     #expect(host.state == .stopped)
     #expect(!host.isEnabled)
 }
+
+private func device(_ uid: String, _ name: String, inputs: Int = 0, outputs: Int = 2) -> AudioDeviceInfo {
+    AudioDeviceInfo(id: AudioObjectID(abs(uid.hashValue) % 10_000), uid: uid, name: name,
+                    inputChannels: (0..<inputs).map { "IN \($0 + 1)" }, outputChannels: (0..<outputs).map { "OUT \($0 + 1)" },
+                    sampleRate: 48000, bufferFrames: 64, inputLatency: 0, outputLatency: 0)
+}
+
+/// The Apollo always wins; without it the chosen output, then the system one, and never our own loopback devices.
+@Test func hostPicksApolloThenFallbackOutput() {
+    let apollo = device("com_uaudio_driver_1", "Universal Audio Thunderbolt", inputs: 10, outputs: 12)
+    let speakers = device("BuiltInSpeakerDevice", "MacBook Pro Speakers")
+    let usb = device("AppleUSBAudioEngine:Focusrite", "Scarlett 2i2", inputs: 2, outputs: 2)
+    let mic = device("BuiltInMicrophoneDevice", "MacBook Pro Microphone", inputs: 1, outputs: 0)
+    let send = device(LoopbackDriver.sendUID, "Apollo Mixer Send")
+    let all = [send, mic, speakers, usb, apollo]
+
+    #expect(AudioHost.pickDevice(all, preferredUID: usb.uid, defaultUID: speakers.uid)?.uid == apollo.uid)
+    let unplugged = all.filter { $0.uid != apollo.uid }
+    #expect(AudioHost.pickDevice(unplugged, preferredUID: usb.uid, defaultUID: speakers.uid)?.uid == usb.uid)
+    #expect(AudioHost.pickDevice(unplugged, preferredUID: nil, defaultUID: speakers.uid)?.uid == speakers.uid)
+    // The chosen device is gone: the system output takes over.
+    #expect(AudioHost.pickDevice([send, mic, speakers], preferredUID: usb.uid, defaultUID: speakers.uid)?.uid == speakers.uid)
+    // The system output is our send device (or unknown): any real output will do.
+    #expect(AudioHost.pickDevice([send, mic, speakers], preferredUID: nil, defaultUID: send.uid)?.uid == speakers.uid)
+    #expect(AudioHost.pickDevice([send, mic], preferredUID: nil, defaultUID: send.uid) == nil)
+    // An Apollo whose channels aren't published yet doesn't count.
+    let starting = device("com_uaudio_driver_1", "Universal Audio Thunderbolt", inputs: 0, outputs: 0)
+    #expect(AudioHost.pickDevice([starting, speakers], preferredUID: nil, defaultUID: nil)?.uid == speakers.uid)
+}
+
+/// On the Apollo a chain keeps its channels; on a fallback device it plays to the first pair.
+@Test func chainOutputsFollowTheDevice() {
+    #expect(AudioHost.playbackOutputs([4, 5], onApollo: true, deviceOutputs: 12) == [4, 5])
+    #expect(AudioHost.playbackOutputs([4, 5], onApollo: false, deviceOutputs: 2) == [0, 1])
+    #expect(AudioHost.playbackOutputs([4, 5], onApollo: false, deviceOutputs: 8) == [0, 1])
+    #expect(AudioHost.playbackOutputs([4, 5], onApollo: false, deviceOutputs: 1) == [0])
+}
+
+@MainActor @Test func fallbackOutputSurvivesRelaunch() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("host-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let host = AudioHost(storeURL: url)
+    host.setFallbackOutput("AppleUSBAudioEngine:Focusrite")
+    #expect(AudioHost(storeURL: url).settings.fallbackOutputUID == "AppleUSBAudioEngine:Focusrite")
+    // An older host.json without the field still loads.
+    let old = try JSONDecoder().decode(HostSettings.self, from: Data(#"{"bufferFrames":128}"#.utf8))
+    #expect(old.fallbackOutputUID == nil)
+    #expect(old.bufferFrames == 128)
+}

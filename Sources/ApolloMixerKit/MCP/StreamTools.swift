@@ -97,7 +97,7 @@ extension HostToolbox {
                 parts.append("add \(chain.name)")
                 apply.append { self.host.addStreamSource(chain: chain.id, gainDB: gain) }
             } else {
-                guard let device = host.device ?? AudioDevices.apollo() else { throw ToolError("Apollo was not found among the audio devices.") }
+                guard let device = host.apollo else { throw ToolError("Apollo was not found among the audio devices.") }
                 guard let input = Self.channelIndex(name, in: device.inputChannels) else {
                     throw ToolError("“\(name)” is neither a CPU chain nor an Apollo input. Inputs: "
                         + device.inputChannels.map(Self.shortName).joined(separator: ", ")

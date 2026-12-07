@@ -12,6 +12,8 @@ public enum LoopbackDriver {
     public static let driverName = AL_DRIVER_NAME
     public static let sendUID = AL_SEND_DEVICE_UID
     public static let streamUID = AL_STREAM_DEVICE_UID
+    /// Every device of the driver has a UID with this prefix.
+    public static let uidPrefix = AL_DEVICE_UID_PREFIX
     /// Slot 0 is the Stream mix, 1… are chains.
     public static let slotCount = Int(AL_MAX_SLOTS)
     public static let installURL = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/HAL/\(AL_DRIVER_NAME)")
