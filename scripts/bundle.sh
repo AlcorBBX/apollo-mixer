@@ -18,7 +18,7 @@ BUILD_DATE="$(date +%s)"
 VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || echo 0.0.0)"
 BUILD_NUMBER="$(date -r "$BUILD_DATE" +%Y%m%d%H%M)"
 
-echo "Building $CONFIG…"
+echo "Building ${CONFIG}…"
 swift build -c "$CONFIG" --product ApolloMixer
 swift build -c "$CONFIG" --product apollo-mcp
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
@@ -90,12 +90,12 @@ if [ -n "$DEVELOPER_ID" ]; then
     codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" \
         --sign "$DEVELOPER_ID" "$APP"
 elif security find-identity -p codesigning 2>/dev/null | grep -qF "\"$LOCAL_IDENTITY\""; then
-    echo "Signing with the local certificate “$LOCAL_IDENTITY”"
-    codesign --force --sign "$LOCAL_IDENTITY" "$APP/Contents/MacOS/apollo-mcp"
-    codesign --force --sign "$LOCAL_IDENTITY" "$DRIVER"
-    codesign --force --sign "$LOCAL_IDENTITY" "$APP"
+    echo "Signing with the local certificate “${LOCAL_IDENTITY}”"
+    # One codesign process for all three: if the key still asks for access, it asks once, not per call.
+    # Nested code goes first, the app last (its seal covers the already signed nested code).
+    codesign --force --sign "$LOCAL_IDENTITY" "$APP/Contents/MacOS/apollo-mcp" "$DRIVER" "$APP"
 else
-    echo "Signing ad-hoc (no certificate “$LOCAL_IDENTITY”: scripts/make-signing-cert.sh)"
+    echo "Signing ad-hoc (no certificate “${LOCAL_IDENTITY}”: scripts/make-signing-cert.sh)"
     codesign --force --sign - "$APP/Contents/MacOS/apollo-mcp"
     codesign --force --sign - "$DRIVER"
     codesign --force --sign - "$APP"

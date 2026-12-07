@@ -323,8 +323,11 @@ final class HALIO: @unchecked Sendable {
     init(device: AudioDeviceInfo, input: Bool = true) {
         self.device = device
         hasInput = input
-        let count = device.inputChannels.count
-        inputList = AudioBufferList.allocate(maximumBuffers: count)
+        // An output-only device (or a MIDI-only chain) has no input channels. allocate(maximumBuffers: 0)
+        // traps, so reserve one slot and report the real (possibly zero) buffer count.
+        let count = input ? device.inputChannels.count : 0
+        inputList = AudioBufferList.allocate(maximumBuffers: max(count, 1))
+        inputList.count = count
         inputStorage = (0..<count).map { _ in
             let buffer = UnsafeMutablePointer<Float>.allocate(capacity: RenderGraph.maxFrames)
             buffer.initialize(repeating: 0, count: RenderGraph.maxFrames)
