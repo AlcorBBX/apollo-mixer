@@ -1,0 +1,105 @@
+# Releases are driven by release-please: every push to main updates a "chore(main): release X.Y.Z" PR
+# (version in VERSION + CHANGELOG.md, computed from Conventional Commits). Merging that PR tags vX.Y.Z,
+# creates the GitHub Release, and the build job attaches the .dmg and .zip to it.
+#
+# Signing: without secrets the build is ad-hoc signed (Gatekeeper warns on first launch).
+# With these repository secrets it is signed with Developer ID and notarized:
+#   DEVELOPER_ID_P12          — base64 of the "Developer ID Application" certificate + key (.p12)
+#   DEVELOPER_ID_P12_PASSWORD — password of that .p12
+#   DEVELOPER_ID              — identity name, e.g. "Developer ID Application: Name (TEAMID)"
+#   NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD (app-specific password) — for notarization
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Rebuild and re-upload the files of an existing release (e.g. v0.3.0)"
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  build:
+    needs: release-please
+    # Run after a new release, or on a manual rebuild (release-please is skipped then).
+    if: >-
+      always() &&
+      (needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch')
+    runs-on: macos-15
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Import the Developer ID certificate
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          DEVELOPER_ID: ${{ secrets.DEVELOPER_ID }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          if [ -z "$P12" ] || [ -z "$DEVELOPER_ID" ]; then
+            echo "No Developer ID secrets: the build will be ad-hoc signed."
+            exit 0
+          fi
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -f pkcs12 -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "DEVELOPER_ID=$DEVELOPER_ID" >> "$GITHUB_ENV"
+          if [ -n "$NOTARY_APPLE_ID" ] && [ -n "$NOTARY_TEAM_ID" ] && [ -n "$NOTARY_PASSWORD" ]; then
+            xcrun notarytool store-credentials apollo-notary --keychain "$KEYCHAIN" \
+              --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" --password "$NOTARY_PASSWORD"
+            echo "NOTARY_PROFILE=apollo-notary" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build the app
+        run: UNIVERSAL=1 DISTRIBUTION=1 scripts/bundle.sh release
+
+      - name: Package .dmg and .zip
+        run: |
+          VERSION="${TAG#v}"
+          mkdir -p dist "$RUNNER_TEMP/dmg"
+          cp -R build/ApolloMixer.app "$RUNNER_TEMP/dmg/"
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          hdiutil create -volname "Apollo Mixer" -srcfolder "$RUNNER_TEMP/dmg" -ov -format UDZO \
+            "dist/ApolloMixer-$VERSION.dmg"
+          ditto -c -k --keepParent build/ApolloMixer.app "dist/ApolloMixer-$VERSION.zip"
+          (cd dist && shasum -a 256 * > SHA256SUMS.txt)
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

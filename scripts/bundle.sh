@@ -3,6 +3,8 @@
 # Usage: scripts/bundle.sh [debug|release]   (release by default)
 # APP_OUT — where to put the .app (build/ApolloMixer.app by default). The in-app updater
 # builds into build/.staging and swaps the running bundle itself.
+# UNIVERSAL=1 — build arm64 + x86_64 (release builds for download); the host architecture otherwise.
+# DISTRIBUTION=1 — a build for download: no ApolloSourceRoot, so the source updater stays off.
 #
 # Signing (in descending priority):
 #   DEVELOPER_ID="Developer ID Application: Name (TEAMID)" — hardened runtime + entitlements;
@@ -18,10 +20,16 @@ BUILD_DATE="$(date +%s)"
 VERSION="$(cat "$ROOT/VERSION" 2>/dev/null || echo 0.0.0)"
 BUILD_NUMBER="$(date -r "$BUILD_DATE" +%Y%m%d%H%M)"
 
+ARCH_FLAGS=""
+[ "${UNIVERSAL:-0}" = 1 ] && ARCH_FLAGS="--arch arm64 --arch x86_64"
+
 echo "Building ${CONFIG}…"
-swift build -c "$CONFIG" --product ApolloMixer
-swift build -c "$CONFIG" --product apollo-mcp
-BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+# shellcheck disable=SC2086 # ARCH_FLAGS is a list of flags
+swift build -c "$CONFIG" $ARCH_FLAGS --product ApolloMixer
+# shellcheck disable=SC2086
+swift build -c "$CONFIG" $ARCH_FLAGS --product apollo-mcp
+# shellcheck disable=SC2086
+BIN_DIR="$(swift build -c "$CONFIG" $ARCH_FLAGS --show-bin-path)"
 
 APP="${APP_OUT:-$ROOT/build/ApolloMixer.app}"
 rm -rf "$APP"
@@ -51,6 +59,9 @@ DRIVER="$APP/Contents/Resources/ApolloMixerLoopback.driver"
 for LPROJ in "$ROOT"/Resources/Localization/*.lproj; do
     [ -d "$LPROJ" ] && cp -R "$LPROJ" "$APP/Contents/Resources/"
 done
+# The source root lets the in-app updater rebuild from this checkout; a downloaded build has none.
+SOURCE_ROOT_KEY="  <key>ApolloSourceRoot</key><string>$ROOT</string>"
+[ "${DISTRIBUTION:-0}" = 1 ] && SOURCE_ROOT_KEY=""
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -65,7 +76,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
   <key>ApolloBuildDate</key><string>$BUILD_DATE</string>
-  <key>ApolloSourceRoot</key><string>$ROOT</string>
+$SOURCE_ROOT_KEY
   <key>ApolloBuildConfig</key><string>$CONFIG</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>

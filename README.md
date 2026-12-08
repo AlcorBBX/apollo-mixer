@@ -101,6 +101,25 @@ the entitlements from `scripts/ApolloMixer.entitlements` (`audio-input` for the 
 `NOTARY_PROFILE`, the build is also sent for notarization (`notarytool submit --wait`) and the
 ticket is stapled with `stapler staple`. Without these variables the steps are skipped.
 
+## Releases
+
+Releases are automated with [release-please](https://github.com/googleapis/release-please) and
+[.github/workflows/release.yml](.github/workflows/release.yml):
+
+1. Commit to `main` with [Conventional Commits](https://www.conventionalcommits.org): `feat:` bumps
+   the minor version, `fix:` and `perf:` bump the patch (while the version is below 1.0, a breaking
+   change bumps the minor).
+2. release-please keeps a "chore(main): release X.Y.Z" pull request open with the new `VERSION` and
+   `CHANGELOG.md`.
+3. Merging it tags `vX.Y.Z` and creates the GitHub Release; a macOS runner then builds a universal
+   app (`UNIVERSAL=1 DISTRIBUTION=1 scripts/bundle.sh release`) and attaches the `.dmg`, the `.zip`
+   and `SHA256SUMS.txt`.
+
+To force a version, add a `Release-As: 1.0.0` line to a commit body. To rebuild the files of an
+existing release, run the Release workflow by hand with its tag. Without Developer ID secrets the
+downloads are ad-hoc signed; the secrets that turn on signing and notarization are listed at the top
+of the workflow. Downloaded builds have no source folder, so the in-app source updater is off in them.
+
 ## Icon
 
 The source is `Resources/AppIcon/make-icon.swift`, which draws `Resources/AppIcon/AppIcon-1024.png`.
