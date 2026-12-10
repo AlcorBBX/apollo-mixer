@@ -8,6 +8,8 @@ works on top of the stock driver and Universal Audio software.
 > Audio, UAD, Apollo and Unison are trademarks of their respective owners. The UAD software must
 > be installed for the app to work.
 
+![Apollo Mixer main window](docs/images/apollo-mixer.jpg)
+
 ## Features
 
 - **Mixer:** preamps (gain, 48V, PAD, Hi-Z, phase, LC), faders, pan, mute/solo, sends to AUX and
