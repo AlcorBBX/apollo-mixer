@@ -88,7 +88,7 @@
 "Move down" = "Ниже";
 "Remove" = "Убрать";
 "Search: name or vendor" = "Поиск: название или вендор";
-"Audio Units effects: %lld. UAD plugins aren't needed here — Apollo has slots for them." = "Audio Units-эффекты: %lld. Плагины UAD сюда не нужны — для них есть слоты Apollo.";
+"Effects: %lld. UAD plugins aren't needed here — Apollo has slots for them." = "Эффекты: %lld. Плагины UAD сюда не нужны — для них есть слоты Apollo.";
 "New third-party plugin chain" = "Новая цепочка сторонних плагинов";
 "The input sound leaves the Apollo driver into plugins on the Mac's CPU and returns on a VIRTUAL channel — in the mixer it is a separate strip." = "Звук входа уходит из драйвера Apollo в плагины на процессоре Mac и возвращается на VIRTUAL-канал — в микшере это отдельная полоса.";
 "Input" = "Вход";
@@ -329,7 +329,8 @@
 /* AudioHost */
 "Apollo was not found among the audio devices" = "Apollo не найден среди аудиоустройств";
 "No access to the inputs: System Settings → Privacy → Microphone → Apollo Mixer" = "Нет доступа к входам: Системные настройки → Конфиденциальность → Микрофон → Apollo Mixer";
-"%@: this is not an Audio Unit" = "%@: это не Audio Unit";
+"%@: the CPU host runs only Audio Units, VST3 and CLAP" = "%@: хост на процессоре запускает только Audio Units, VST3 и CLAP";
+"the file has no plugins" = "в файле нет плагинов";
 "the plugin has no audio output" = "у плагина нет аудиовыхода";
 "the plugin accepts neither stereo nor mono" = "плагин не принимает ни стерео, ни моно";
 
@@ -431,10 +432,10 @@
 "MIDI source of the chain: the device and the channel" = "MIDI-источник цепочки: устройство и канал";
 "The MIDI device isn't connected" = "MIDI-устройство не подключено";
 "INSTRUMENT" = "ИНСТРУМЕНТ";
-"Audio Units instruments and effects: %lld. Put the instrument first." = "Audio Units-инструменты и эффекты: %lld. Инструмент ставь первым.";
+"Instruments and effects: %lld. Put the instrument first." = "Инструменты и эффекты: %lld. Инструмент ставь первым.";
 "Apollo input" = "Вход Apollo";
 "MIDI instrument" = "MIDI-инструмент";
-"A MIDI keyboard connected to the Mac plays an Audio Units instrument on the CPU; its sound comes back on a VIRTUAL channel — in the mixer it is a separate strip. The Apollo input and the microphone aren't used." = "MIDI-клавиатура, подключённая к Mac, играет на Audio Units-инструменте на процессоре; его звук возвращается на VIRTUAL-канал — в микшере это отдельная полоса. Вход Apollo и микрофон не используются.";
+"A MIDI keyboard connected to the Mac plays an instrument plugin on the CPU; its sound comes back on a VIRTUAL channel — in the mixer it is a separate strip. The Apollo input and the microphone aren't used." = "MIDI-клавиатура, подключённая к Mac, играет на плагине-инструменте на процессоре; его звук возвращается на VIRTUAL-канал — в микшере это отдельная полоса. Вход Apollo и микрофон не используются.";
 "MIDI device" = "MIDI-устройство";
 "No MIDI devices found. Connect the keyboard to the Mac by USB (or through a USB-MIDI adapter); it will appear here." = "MIDI-устройства не найдены. Подключи клавиатуру к Mac по USB (или через USB-MIDI переходник) — она появится здесь.";
 "MIDI is unavailable: %@" = "MIDI недоступен: %@";
@@ -509,3 +510,20 @@
 "This Apollo has no MON L/R inputs" = "У этого Apollo нет входов MON L/R";
 "The system output is the Apollo: choose the speakers" = "Системный выход — это Apollo: выбери динамики";
 "The speakers device is disconnected" = "Устройство динамиков отключено";
+
+/* VST3 and CLAP loading errors (Sources/CPluginHost). */
+"the CLAP plugin has no factory" = "в плагине CLAP нет фабрики";
+"the VST3 plugin has no factory" = "в плагине VST3 нет фабрики";
+"the file has no CLAP plugins" = "в файле нет плагинов CLAP";
+"the file has no VST3 audio plugins" = "в файле нет аудиоплагинов VST3";
+"the plugin did not start" = "плагин не запустился";
+"the plugin doesn't process audio" = "плагин не обрабатывает звук";
+"the plugin failed to initialize" = "плагин не инициализировался";
+"the plugin file is missing or damaged" = "файл плагина не найден или повреждён";
+"the plugin is closed" = "плагин закрыт";
+"the plugin refused the sample rate or the buffer size" = "плагин не принял частоту дискретизации или размер буфера";
+"the plugin was not created (is it installed and licensed?)" = "плагин не создался (установлен ли он и есть ли лицензия?)";
+"the plugin's code could not be loaded" = "код плагина не загрузился";
+"this is not a working CLAP plugin" = "это не рабочий плагин CLAP";
+"this is not a working VST3 plugin" = "это не рабочий плагин VST3";
+"wrong VST3 class ID" = "неверный идентификатор класса VST3";

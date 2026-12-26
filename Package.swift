@@ -15,9 +15,16 @@ var targets: [Target] = [
         name: "CApolloLoopback",
         path: "Sources/CApolloLoopback"
     ),
+    // VST3 and CLAP plugins behind a C API; the plugin API headers are in vendor/.
+    .target(
+        name: "CPluginHost",
+        path: "Sources/CPluginHost",
+        exclude: ["vendor"],
+        cxxSettings: [.headerSearchPath("vendor/vst3"), .headerSearchPath("vendor/clap")]
+    ),
     .target(
         name: "ApolloMixerKit",
-        dependencies: ["CApolloLoopback"],
+        dependencies: ["CApolloLoopback", "CPluginHost"],
         path: "Sources/ApolloMixerKit"
     ),
     .executableTarget(
@@ -32,7 +39,9 @@ var targets: [Target] = [
     .testTarget(
         name: "ApolloMixerKitTests",
         dependencies: ["ApolloMixerKit"],
-        path: "Tests/ApolloMixerKitTests"
+        path: "Tests/ApolloMixerKitTests",
+        // Test plugins: the tests compile them by themselves.
+        exclude: ["Fixtures"]
     ),
 ]
 
@@ -56,5 +65,6 @@ let package = Package(
     name: "apollo-mixer",
     platforms: [.macOS(.v14)],
     products: products,
-    targets: targets
+    targets: targets,
+    cxxLanguageStandard: .cxx17
 )

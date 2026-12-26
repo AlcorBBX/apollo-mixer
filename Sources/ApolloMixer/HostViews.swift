@@ -79,7 +79,7 @@ struct HostChainStrip: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.label)
                     .popover(isPresented: $picking, arrowEdge: .trailing) {
-                        AUPluginPicker(instruments: chain.isMIDI) { entry in
+                        CPUPluginPicker(instruments: chain.isMIDI) { entry in
                             picking = false
                             Task { await host.addPlugin(entry, to: chainID) }
                         }
@@ -282,9 +282,8 @@ enum MIDIDeviceMatch {
     }
 }
 
-/// AU plugin picker: effects, and for a MIDI chain instruments too. VST3/VST/CLAP versions of the same plugins
-/// aren't needed: almost all have an AU.
-struct AUPluginPicker: View {
+/// Plugin picker for the CPU host (AU, VST3, CLAP): effects, and for a MIDI chain instruments too.
+struct CPUPluginPicker: View {
     @Environment(AppModel.self) private var app
     var instruments = false
     let onPick: (PluginEntry) -> Void
@@ -302,6 +301,9 @@ struct AUPluginPicker: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
                             Text(entry.name)
+                            Text(verbatim: entry.format.rawValue)
+                                .font(.system(size: 7, weight: .heavy))
+                                .foregroundStyle(.secondary)
                             if entry.isInstrument {
                                 Text("INSTRUMENT")
                                     .font(.system(size: 7, weight: .heavy))
@@ -317,8 +319,8 @@ struct AUPluginPicker: View {
             }
             .listStyle(.plain)
             Text(instruments
-                 ? String(localized: "Audio Units instruments and effects: \(found.count). Put the instrument first.")
-                 : String(localized: "Audio Units effects: \(found.count). UAD plugins aren't needed here — Apollo has slots for them."))
+                 ? String(localized: "Instruments and effects: \(found.count). Put the instrument first.")
+                 : String(localized: "Effects: \(found.count). UAD plugins aren't needed here — Apollo has slots for them."))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -361,7 +363,7 @@ struct NewChainSheet: View {
             .labelsHidden()
             Text(source == .audio
                  ? String(localized: "The input sound leaves the Apollo driver into plugins on the Mac's CPU and returns on a VIRTUAL channel — in the mixer it is a separate strip.")
-                 : String(localized: "A MIDI keyboard connected to the Mac plays an Audio Units instrument on the CPU; its sound comes back on a VIRTUAL channel — in the mixer it is a separate strip. The Apollo input and the microphone aren't used."))
+                 : String(localized: "A MIDI keyboard connected to the Mac plays an instrument plugin on the CPU; its sound comes back on a VIRTUAL channel — in the mixer it is a separate strip. The Apollo input and the microphone aren't used."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

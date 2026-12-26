@@ -4,9 +4,11 @@ import ApolloMixerKit
 import AudioToolbox
 import AudioToolbox.AUCocoaUIView
 import CoreAudioKit
+import SwiftUI
 
 /// Native windows of third-party plugins. Order: AUv3 view controller → Cocoa UI from AUv2 →
 /// the standard parameters window from macOS (AUGenericView) if the plugin has no UI of its own.
+/// VST3 and CLAP plugins draw into a view of ours (`BundleEditorView`); without their own UI — a list of parameters.
 @MainActor
 final class HostPluginWindows: NSObject, NSWindowDelegate {
     static let shared = HostPluginWindows()
@@ -21,11 +23,17 @@ final class HostPluginWindows: NSObject, NSWindowDelegate {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        guard let unit = host.unit(for: pluginID), let info = host.plugin(pluginID) else {
+        host.onPluginRemoved = { [weak self] in self?.close($0) }
+        guard let plugin = host.hosted(pluginID), let info = host.plugin(pluginID) else {
             NSSound.beep()
             return
         }
         let title = "\(info.slot.name) — \(info.chain.name)"
+        if let bundle = plugin as? BundlePlugin {
+            open(bundle, title: title, id: pluginID)
+            return
+        }
+        guard let unit = (plugin as? AudioUnitPlugin)?.unit else { return }
         unit.auAudioUnit.requestViewController { [weak self] controller in
             Task { @MainActor in
                 guard let self else { return }
@@ -46,11 +54,23 @@ final class HostPluginWindows: NSObject, NSWindowDelegate {
         windows[pluginID]?.close()
     }
 
-    private func present(_ view: NSView, controller: NSViewController?, title: String, id: UUID) {
+    private func open(_ plugin: BundlePlugin, title: String, id: UUID) {
+        let editor = BundleEditorView(plugin: plugin)
+        guard let size = editor.open() else {
+            let parameters = NSHostingView(rootView: PluginParametersView(parameters: plugin.parameters))
+            present(parameters, controller: nil, title: title + String(localized: " (parameters)"), id: id)
+            return
+        }
+        editor.setFrameSize(size)
+        present(editor, controller: nil, title: title, id: id, resizable: plugin.editorResizable)
+        editor.follow()
+    }
+
+    private func present(_ view: NSView, controller: NSViewController?, title: String, id: UUID, resizable: Bool = true) {
         var size = view.frame.size
         if let preferred = controller?.preferredContentSize, preferred.width > 10, preferred.height > 10 { size = preferred }
         if size.width < 50 || size.height < 50 { size = NSSize(width: 640, height: 420) }
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: resizable ? [.titled, .closable, .miniaturizable, .resizable] : [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         if let controller {
             window.contentViewController = controller
             window.setContentSize(size)
@@ -71,9 +91,18 @@ final class HostPluginWindows: NSObject, NSWindowDelegate {
         MainActor.assumeIsolated {
             guard let window = notification.object as? NSWindow, let raw = window.identifier?.rawValue, let id = UUID(uuidString: raw) else { return }
             windows[id] = nil
+            (window.contentView as? BundleEditorView)?.close()
             // Whatever was tweaked in the plugin window goes straight to disk.
             host?.captureStates()
         }
+    }
+
+    /// While the user drags the window's edge, a VST3/CLAP editor chooses the nearest size it can draw.
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard let editor = sender.contentView as? BundleEditorView else { return frameSize }
+        let content = sender.contentRect(forFrameRect: NSRect(origin: .zero, size: frameSize)).size
+        let allowed = editor.plugin.constrainEditor(content)
+        return sender.frameRect(forContentRect: NSRect(origin: .zero, size: allowed)).size
     }
 
     /// AUv2 interface from `kAudioUnitProperty_CocoaUI`.
