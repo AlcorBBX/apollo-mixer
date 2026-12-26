@@ -5,7 +5,7 @@
 <dict>
   <!-- CPU chains read the Apollo inputs through Core Audio. -->
   <key>com.apple.security.device.audio-input</key><true/>
-  <!-- Audio Units v2 are loaded into the host process and are signed by other teams (or unsigned). -->
+  <!-- Audio Units v2, VST3 and CLAP plugins are loaded into the host process and are signed by other teams (or unsigned). -->
   <key>com.apple.security.cs.disable-library-validation</key><true/>
 </dict>
 </plist>

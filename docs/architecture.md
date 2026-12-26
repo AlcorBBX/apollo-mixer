@@ -69,7 +69,7 @@ Code: `Sources/ApolloMixerKit/Model/TalkbackAndPrint.swift`.
 - UAD comes from the Engine: `get /plugins?recursive=1&propfilter=…`. That's 219 plugins, each with Unison and license flags.
 - AU comes from `AVAudioUnitComponentManager` (system converters and outputs are excluded). VST3, VST and CLAP are searched recursively in `/Library/Audio/Plug-Ins` and `~/Library/Audio/Plug-Ins`.
   UAD puts its VST wrappers into subfolders, which is why there are 440 VSTs.
-- Only UAD goes into the Apollo slots. Third-party AUs run in CPU chains (see "Third-party plugins on the CPU" below).
+- Only UAD goes into the Apollo slots. Third-party AU, VST3 and CLAP plugins run in CPU chains (see "Third-party plugins on the CPU" below).
 
 ## Plugin window
 
@@ -89,24 +89,27 @@ Code: `Sources/ApolloMixerKit/Model/TalkbackAndPrint.swift`.
 - The search result is kept in the window state and recomputed 120 ms after the last keystroke, not on every redraw.
 - At rest the Engine sends only meters (~170 messages/s). On subscription it sends ~15k properties at once: a one-off load at startup.
 
-## Third-party plugins on the CPU (the AU host)
+## Third-party plugins on the CPU (AU, VST3, CLAP)
 
 The Apollo DSP runs only UAD, so third-party plugins run on the Mac's CPU:
 
 ```
-Apollo input (ANALOG 1…) → AUHAL input → AU chain → AUHAL output → VIRTUAL n/n+1 → the VIRTUAL strip in the mixer
+Apollo input (ANALOG 1…) → AUHAL input → plugin chain → AUHAL output → VIRTUAL n/n+1 → the VIRTUAL strip in the mixer
 ```
 
 - `Host/AudioDevices.swift` — the "Universal Audio Thunderbolt" device: 16 inputs, 10 outputs (VIRTUAL 1–4 = outputs 4–7).
 - `Host/RenderGraph.swift` — `HALIO` (AUHAL on the Apollo, input and output in a single unit) and `RenderGraph`: the input callback
-  takes the input into preallocated buffers, the render callback runs the chains (`AUAudioUnit.renderBlock`) and
+  takes the input into preallocated buffers, the render callback runs the chains (`AudioUnitRender` for AU, `aph_render` for VST3 and CLAP) and
   adds the result to the chain's output channels. The graph is swapped by an atomic pointer exchange, the old one lives for 2 s.
   Bypass is a flag the audio thread reads; the graph isn't rebuilt.
 - `Host/AudioHost.swift` — the model (`HostSettings` → `~/Library/Application Support/ApolloMixer/host.json`),
-  AU loading (`AVAudioUnit.instantiate`, format stereo → mono→stereo → mono), the plugins' `fullState`, meters, CPU load.
+  meters, CPU load.
+- `Host/HostedPlugin.swift` — one interface over the formats: `AudioUnitPlugin` (`AVAudioUnit.instantiate`, state is `fullState`)
+  and `BundlePlugin` (VST3, CLAP). Layout in all of them: stereo → mono→stereo → mono.
 - When a chain is created, the VIRTUAL pair's strip in the Engine becomes stereo (`inputs/12/Stereo`).
   The dry input signal stays in the mixer — "MUTE INPUT" mutes the input strip (it doesn't affect the driver stream).
-- Plugin windows: the AUv3 view controller → the AUv2 Cocoa UI → `AUGenericView`.
+- Plugin windows: the AUv3 view controller → the AUv2 Cocoa UI → `AUGenericView`. VST3 (`IPlugView`) and CLAP (`gui`) draw into
+  `BundleEditorView`; a plugin without a UI gets a list of its parameters.
 - The Apollo input is opened only on demand (`AudioHost.needsInput`): the host is on and there is an enabled chain
   with at least one created, non-bypassed plugin. An enabled host without such a chain is in the `.idle` state: plugins
   are created (windows open), AUHAL is closed, the microphone isn't touched. When the need disappears, the input is closed
@@ -115,7 +118,32 @@ Apollo input (ANALOG 1…) → AUHAL input → AU chain → AUHAL output → VIR
 - Microphone access (TCC) is needed and is asked for when the input is first opened, not when the host is turned on. TCC remembers the permission against the signing requirement: with the certificate from
   `scripts/make-signing-cert.sh` it is one for all builds, with ad-hoc a new one after every build (README, "Signing").
 - Chain latency: the buffer (64 by default) ×2 + driver latencies + plugin latency; at 48 kHz/64 ≈ 5 ms.
-- Plugins that exist only as VST3/CLAP aren't supported yet (among those found: Sonnox VoxD Thicken/Widen).
+
+### VST3 and CLAP
+
+`Sources/CPluginHost` is a small C++ host behind a C API (`CPluginHost.h`). Only the plugin API headers are vendored
+(`vendor/`, both MIT): neither the rest of the VST3 SDK nor CMake is needed.
+
+- **The audio thread never waits.** `Plugin::Gate` is closed by the main thread around everything that can't run together with
+  `process`: activation, a restart on the plugin's request, unloading, delivering parameters without sound. While it is closed
+  `aph_render` returns an error and the signal passes the plugin by. The main thread waits for the block in flight, not the other way round.
+- **Parameters** go to the processor through a lock-free queue. When no sound is flowing (bypass, the input is closed), the main thread
+  delivers them itself, so the saved state is always current (`settle` before reading it).
+- **State** in `host.json`: `HostPluginSlot.state`. For VST3 it is "APV3" + the component's size + component state + controller state,
+  for CLAP the plugin's own stream. The slot's `bundle` has the format, the path and the class ID.
+- **MIDI:** notes become events, controllers become parameter changes by the plugin's `IMidiMapping`. VST3 has no "all notes off",
+  so the host remembers the held notes and releases them.
+- **Buses:** only the main input and output are active; side chains get silence.
+- **Restart:** `restartComponent` (VST3) and `request_restart` (CLAP) are handled later on the main thread; an unchanged latency doesn't
+  interrupt the sound.
+- **Quitting:** `AudioHost.shutdown` unloads these plugins before the process exits, otherwise some abort in their global destructors.
+- The code of a loaded bundle stays in the process until it exits.
+- **Catalog:** nothing is loaded while scanning. A VST3 file without `moduleinfo.json` is one entry even if it holds several plugins
+  (the host then takes the one named like the file, or the first). Whether it is an instrument is taken from the AU with the same name.
+- If a plugin is installed in several formats, `add_cpu_plugin` takes AU, then VST3, then CLAP; the `format` argument overrides that.
+- Sonnox VoxD Thicken/Widen report 4886 samples of latency each (102 ms at 48 kHz) at any block size: fine for a mix, not for live monitoring.
+- Tests build their own VST3 and CLAP plugins from `Tests/ApolloMixerKitTests/Fixtures`. `APOLLO_TEST_INSTALLED=1 swift test` also runs
+  the installed Sonnox and TONE3000 plugins.
 
 ### MIDI chains (instruments)
 

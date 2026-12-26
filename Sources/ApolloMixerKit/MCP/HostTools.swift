@@ -1,7 +1,6 @@
-@preconcurrency import AVFoundation
 import Foundation
 
-/// MCP tools for CPU chains: third-party Audio Units on the Mac's CPU.
+/// MCP tools for CPU chains: third-party plugins (Audio Units, VST3, CLAP) on the Mac's CPU.
 /// Sound goes from the Apollo input through the chain into a VIRTUAL pair and returns to the mixer on its strip.
 @MainActor
 public final class HostToolbox {
@@ -98,7 +97,7 @@ public final class HostToolbox {
             MCPTool(
                 name: "get_cpu_chains",
                 title: "CPU chains",
-                description: "Chains of third-party plugins (Audio Units) on the Mac's CPU: Apollo input (or a MIDI device for an instrument chain) → plugins → a VIRTUAL pair that arrives in the mixer as its own strip. Also the host state: enabled — the host is on, running — the device is open and sound is flowing (it opens only while there is a non-bypassed plugin; MIDI chains open only the output), buffer, load, latency, device inputs and outputs, connected MIDI sources.",
+                description: "Chains of third-party plugins (Audio Units, VST3, CLAP) on the Mac's CPU: Apollo input (or a MIDI device for an instrument chain) → plugins → a VIRTUAL pair that arrives in the mixer as its own strip. Also the host state: enabled — the host is on, running — the device is open and sound is flowing (it opens only while there is a non-bypassed plugin; MIDI chains open only the output), buffer, load, latency, device inputs and outputs, connected MIDI sources.",
                 inputSchema: Schema.object([:]),
                 readOnly: true
             ) { [unowned self] _, client in
@@ -108,7 +107,7 @@ public final class HostToolbox {
             MCPTool(
                 name: "create_cpu_chain",
                 title: "New CPU chain",
-                description: "Creates a chain for third-party plugins and starts the host. Either input — an Apollo input (\"ANALOG 1\", \"MIC/LINE 2\", \"S/PDIF L\"…) — or midi — a MIDI device connected to the Mac (a name from midi_sources in get_cpu_chains, or \"all\"): a MIDI chain plays an AU instrument (add it with add_cpu_plugin as the first plugin) and doesn't use the Apollo input. The output is a free VIRTUAL pair (or output). For an audio chain the dry input signal stays in the mixer: if you want only the processed one, mute the input strip via set_channel.",
+                description: "Creates a chain for third-party plugins and starts the host. Either input — an Apollo input (\"ANALOG 1\", \"MIC/LINE 2\", \"S/PDIF L\"…) — or midi — a MIDI device connected to the Mac (a name from midi_sources in get_cpu_chains, or \"all\"): a MIDI chain plays an instrument plugin (add it with add_cpu_plugin as the first plugin) and doesn't use the Apollo input. The output is a free VIRTUAL pair (or output). For an audio chain the dry input signal stays in the mixer: if you want only the processed one, mute the input strip via set_channel.",
                 inputSchema: Schema.object([
                     "input": Schema.string("Apollo input: ANALOG 1, ANALOG 2, S/PDIF L, AUX1 L…"),
                     "stereo": Schema.bool("Take two adjacent inputs (input and the next one)"),
@@ -197,21 +196,22 @@ public final class HostToolbox {
             MCPTool(
                 name: "list_cpu_plugins",
                 title: "Plugins for the CPU",
-                description: "Audio Units effects that can be put into a CPU chain (UAD is not included — it has the Apollo slots). instruments: true adds AU instruments (for MIDI chains), listed first.",
+                description: "Audio Units, VST3 and CLAP effects that can be put into a CPU chain (UAD is not included — it has the Apollo slots). The same plugin is often installed in several formats: prefer AU, and take VST3 or CLAP when there is no AU. instruments: true adds instruments (for MIDI chains), listed first.",
                 inputSchema: Schema.object([
                     "query": Schema.string("Search by name, vendor, category"),
+                    "format": Self.formatSchema,
                     "instruments": Schema.bool("Include instruments (for MIDI chains)"),
                     "limit": Schema.number("How many to return, 50 by default"),
                 ]),
                 readOnly: true
             ) { [unowned self] args, client in
                 self.agent.noteRead(client: client)
-                let found = self.effects(args["query"]?.stringValue ?? "", instruments: args["instruments"]?.boolValue ?? false)
+                let found = self.effects(args["query"]?.stringValue ?? "", instruments: args["instruments"]?.boolValue ?? false, format: try Self.format(args))
                 let limit = Int(args["limit"]?.doubleValue ?? 50)
                 return .object([
                     "total": .number(Double(found.count)),
                     "plugins": .array(found.prefix(max(1, limit)).map { entry in
-                        .object(["name": .string(entry.name), "vendor": .string(entry.vendor), "category": .string(entry.category ?? ""),
+                        .object(["name": .string(entry.name), "vendor": .string(entry.vendor), "format": .string(entry.format.rawValue), "category": .string(entry.category ?? ""),
                                  "kind": .string(entry.isInstrument ? "instrument" : "effect")])
                     }),
                 ])
@@ -219,10 +219,11 @@ public final class HostToolbox {
             MCPTool(
                 name: "add_cpu_plugin",
                 title: "Add a plugin to a CPU chain",
-                description: "Puts an Audio Unit into the chain: at the end or at position (1 — first). plugin — a name from list_cpu_plugins, optionally with the vendor. A MIDI chain also takes instruments: put the instrument first, effects after it.",
+                description: "Puts an Audio Unit, VST3 or CLAP plugin into the chain: at the end or at position (1 — first). plugin — a name from list_cpu_plugins, optionally with the vendor. If it is installed in several formats, AU is taken first, then VST3, then CLAP; format picks another one. A MIDI chain also takes instruments: put the instrument first, effects after it.",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
                     "plugin": Schema.string("Plugin name, e.g. \"TONE3000\" or \"FabFilter: Pro-Q 4\""),
+                    "format": Self.formatSchema,
                     "position": Schema.number("Position in the chain, starting at 1"),
                 ], required: ["chain", "plugin"]),
                 readOnly: false
@@ -243,7 +244,7 @@ public final class HostToolbox {
             MCPTool(
                 name: "get_cpu_plugin",
                 title: "CPU plugin parameters",
-                description: "Audio Unit parameters: id, name, value in its units, range, units, options for stepped ones. Many plugins don't expose everything here — the rest is only in their window.",
+                description: "Plugin parameters: id, name, value in its units, range, units, options for stepped ones. In VST3 plugins the values often go from 0 to 1, and text shows what they mean. Many plugins don't expose everything here — the rest is only in their window.",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
                     "plugin": Self.pluginSchema,
@@ -253,20 +254,21 @@ public final class HostToolbox {
             ) { [unowned self] args, client in
                 self.agent.noteRead(client: client)
                 let (_, slot) = try self.plugin(args)
-                let unit = try self.unit(slot)
+                let hosted = try self.hosted(slot)
                 let query = args["query"]?.stringValue?.lowercased() ?? ""
-                let parameters = Self.parameters(unit).filter { query.isEmpty || $0.displayName.lowercased().contains(query) }
+                let parameters = hosted.parameters.filter { query.isEmpty || $0.displayName.lowercased().contains(query) }
                 return .object([
                     "plugin": .string(slot.name),
+                    "format": .string(slot.format.rawValue),
                     "bypass": .bool(slot.bypass),
-                    "latency_ms": .number(Self.round(unit.auAudioUnit.latency * 1000)),
+                    "latency_ms": .number(Self.round(hosted.latency * 1000)),
                     "parameters": .array(parameters.prefix(300).map(Self.describe)),
                 ])
             },
             MCPTool(
                 name: "set_cpu_plugin",
                 title: "CPU plugin: bypass and parameters",
-                description: "bypass — bypass the plugin. parameters — {parameter id or name: value}; a number is in the parameter's units (as value in get_cpu_plugin), text is an option of a stepped parameter.",
+                description: "bypass — bypass the plugin. parameters — {parameter id or name: value}; a number is in the parameter's units (as value in get_cpu_plugin), text is an option of a stepped parameter or, in VST3 and CLAP plugins, a value as in text (\"-12 dB\").",
                 inputSchema: Schema.object([
                     "chain": Self.chainSchema,
                     "plugin": Self.pluginSchema,
@@ -287,7 +289,7 @@ public final class HostToolbox {
             ) { [unowned self] args, client in
                 self.agent.noteRead(client: client)
                 let (chain, slot) = try self.plugin(args)
-                _ = try self.unit(slot)
+                _ = try self.hosted(slot)
                 guard let open = self.openPluginWindow else { throw ToolError("Plugin windows are unavailable.") }
                 open(slot.id)
                 return .object(["ok": .bool(true), "opened": .string("\(chain.name) · \(slot.name)")])
@@ -340,8 +342,9 @@ public final class HostToolbox {
                         "id": .string(slot.id.uuidString),
                         "name": .string(slot.name),
                         "vendor": .string(slot.vendor),
+                        "format": .string(slot.format.rawValue),
                         "bypass": .bool(slot.bypass),
-                        "loaded": .bool(host.unit(for: slot.id) != nil),
+                        "loaded": .bool(host.hosted(slot.id) != nil),
                     ]
                     if let error = host.pluginErrors[slot.id] { plugin["error"] = .string(error) }
                     return .object(plugin)
@@ -473,13 +476,14 @@ public final class HostToolbox {
     private func addPlugin(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
         let chain = try chain(args)
         guard let query = args["plugin"]?.stringValue, !query.isEmpty else { throw ToolError("plugin is required") }
-        guard let entry = findEffect(query, instruments: chain.isMIDI) else {
-            let close = effects(query, instruments: chain.isMIDI).prefix(8).map { "\($0.vendor): \($0.name)" }
-            let kind = chain.isMIDI ? "AU instruments and effects" : "AU effects"
+        let format = try Self.format(args)
+        guard let entry = findEffect(query, instruments: chain.isMIDI, format: format) else {
+            let close = effects(query, instruments: chain.isMIDI).prefix(8).map { "\($0.vendor): \($0.name) (\($0.format.rawValue))" }
+            let kind = (format.map { $0.rawValue + " " } ?? "") + (chain.isMIDI ? "instruments and effects" : "effects")
             throw ToolError("Plugin “\(query)” not found among the \(kind)." + (close.isEmpty ? "" : " Similar: " + close.joined(separator: ", ")))
         }
         let position = args["position"]?.doubleValue.map { max(0, Int($0) - 1) }
-        let summary = "CPU \(chain.name): add \(entry.name)"
+        let summary = "CPU \(chain.name): add \(entry.name)" + (entry.format == .au ? "" : " (\(entry.format.rawValue))")
         if let refusal = agent.writeRefusal() {
             agent.record(AgentAction(client: client, tool: "add_cpu_plugin", summary: summary, outcome: .refused(refusal)))
             throw ToolError(refusal)
@@ -494,7 +498,7 @@ public final class HostToolbox {
             throw ToolError("\(entry.name) was added but failed to load: \(error)")
         }
         agent.record(AgentAction(client: client, tool: "add_cpu_plugin", summary: summary), paths: [Self.touchPath(chain.id)])
-        return .object(["ok": .bool(true), "id": .string(id.uuidString), "plugin": .string(entry.name), "loaded": .bool(host.unit(for: id) != nil)])
+        return .object(["ok": .bool(true), "id": .string(id.uuidString), "plugin": .string(entry.name), "format": .string(entry.format.rawValue), "loaded": .bool(host.hosted(id) != nil)])
     }
 
     private func setPlugin(_ args: [String: JSONValue], client: String) throws -> JSONValue {
@@ -506,15 +510,14 @@ public final class HostToolbox {
             apply.append { self.host.setBypass(slot.id, bypass) }
         }
         if case .object(let requested)? = args["parameters"], !requested.isEmpty {
-            let unit = try unit(slot)
-            let all = Self.parameters(unit)
+            let all = try hosted(slot).parameters
             for (key, raw) in requested.sorted(by: { $0.key < $1.key }) {
                 guard let parameter = Self.findParameter(key, in: all) else {
                     throw ToolError("\(slot.name) has no parameter “\(key)”. See get_cpu_plugin.")
                 }
                 let value = try Self.value(raw, for: parameter)
                 labels.append("\(parameter.displayName) = \(Self.render(value, parameter))")
-                apply.append { parameter.setValue(value, originator: nil) }
+                apply.append { parameter.apply(value) }
             }
         }
         guard !apply.isEmpty else { throw ToolError("Nothing to change: pass bypass or parameters.") }
@@ -570,33 +573,54 @@ public final class HostToolbox {
         throw ToolError("Chain \(chain.name) has no “\(text)”. Plugins: " + chain.plugins.map(\.name).joined(separator: ", "))
     }
 
-    private func unit(_ slot: HostPluginSlot) throws -> AVAudioUnit {
-        guard let unit = host.unit(for: slot.id) else {
+    private func hosted(_ slot: HostPluginSlot) throws -> any HostedPlugin {
+        guard let plugin = host.hosted(slot.id) else {
             throw ToolError(host.pluginErrors[slot.id].map { "\(slot.name) is not loaded: \($0)" } ?? "\(slot.name) is not loaded: the host is off.")
         }
-        return unit
+        return plugin
     }
 
-    func effects(_ query: String, instruments: Bool = false) -> [PluginEntry] {
-        Self.cpuPlugins(catalog, query: query, instruments: instruments)
+    static let formatSchema: JSONValue = .object([
+        "type": .string("string"),
+        "enum": .array(cpuFormats.map { .string($0.rawValue) }),
+        "description": .string("Plugin format; any by default"),
+    ])
+
+    /// What the CPU host loads, in the order of preference when a plugin is installed in several formats.
+    static let cpuFormats: [PluginFormat] = [.au, .vst3, .clap]
+
+    static func format(_ args: [String: JSONValue]) throws -> PluginFormat? {
+        guard let text = args["format"]?.stringValue, !text.isEmpty else { return nil }
+        guard let format = cpuFormats.first(where: { $0.rawValue == text.uppercased() }) else {
+            throw ToolError("format must be one of: " + cpuFormats.map(\.rawValue).joined(separator: ", "))
+        }
+        return format
     }
 
-    /// AU plugins a CPU chain can take: effects, and with `instruments` also instruments (listed first).
+    func effects(_ query: String, instruments: Bool = false, format: PluginFormat? = nil) -> [PluginEntry] {
+        Self.cpuPlugins(catalog, query: query, instruments: instruments, format: format)
+    }
+
+    /// Plugins a CPU chain can take: effects, and with `instruments` also instruments (listed first).
     /// UAD is left out: it has the Apollo slots.
-    public static func cpuPlugins(_ catalog: PluginCatalog, query: String, instruments: Bool) -> [PluginEntry] {
-        let found = catalog.search(query, formats: [.au]).filter {
-            ($0.isAudioEffect || (instruments && $0.isInstrument)) && !$0.vendor.hasPrefix("Universal Audio")
+    public static func cpuPlugins(_ catalog: PluginCatalog, query: String, instruments: Bool, format: PluginFormat? = nil) -> [PluginEntry] {
+        let found = catalog.search(query, formats: format.map { [$0] } ?? Set(cpuFormats)).filter {
+            ($0.isAudioEffect || (instruments && $0.isInstrument)) && !$0.isUniversalAudio
         }
         guard instruments else { return found }
         return found.filter(\.isInstrument) + found.filter { !$0.isInstrument }
     }
 
-    func findEffect(_ query: String, instruments: Bool = false) -> PluginEntry? {
-        let all = effects("", instruments: instruments)
+    func findEffect(_ query: String, instruments: Bool = false, format: PluginFormat? = nil) -> PluginEntry? {
         let lowered = query.lowercased().trimmingCharacters(in: .whitespaces)
         let full = { (entry: PluginEntry) in "\(entry.vendor): \(entry.name)".lowercased() }
-        return all.first { $0.name.lowercased() == lowered || full($0) == lowered }
-            ?? effects(query, instruments: instruments).first
+        let exact = effects("", instruments: instruments, format: format).filter { $0.name.lowercased() == lowered || full($0) == lowered }
+        let candidates = exact.isEmpty ? effects(query, instruments: instruments, format: format) : exact
+        guard let first = candidates.first else { return nil }
+        // The same plugin in the preferred format; the search order decides between different plugins.
+        return Self.cpuFormats.lazy.compactMap { format in
+            candidates.first { $0.format == format && $0.name.lowercased() == first.name.lowercased() }
+        }.first ?? first
     }
 
     static func channelIndex(_ name: String, in channels: [String]) -> Int? {
@@ -605,13 +629,9 @@ public final class HostToolbox {
             ?? channels.firstIndex { $0.lowercased().replacingOccurrences(of: " ", with: "") == wanted.replacingOccurrences(of: " ", with: "") }
     }
 
-    // MARK: - AU parameters
+    // MARK: - Plugin parameters
 
-    static func parameters(_ unit: AVAudioUnit) -> [AUParameter] {
-        unit.auAudioUnit.parameterTree?.allParameters ?? []
-    }
-
-    static func findParameter(_ key: String, in parameters: [AUParameter]) -> AUParameter? {
+    static func findParameter(_ key: String, in parameters: [any HostParameter]) -> (any HostParameter)? {
         let lowered = key.lowercased()
         return parameters.first { $0.identifier.lowercased() == lowered }
             ?? parameters.first { $0.displayName.lowercased() == lowered }
@@ -619,43 +639,48 @@ public final class HostToolbox {
             ?? parameters.first { $0.displayName.lowercased().contains(lowered) }
     }
 
-    static func value(_ raw: JSONValue, for parameter: AUParameter) throws -> AUValue {
-        if let number = raw.doubleValue {
-            return min(parameter.maxValue, max(parameter.minValue, AUValue(number)))
-        }
+    static func value(_ raw: JSONValue, for parameter: any HostParameter) throws -> Float {
+        func clamp(_ number: Double) -> Float { min(parameter.maxValue, max(parameter.minValue, Float(number))) }
+        if let number = raw.doubleValue { return clamp(number) }
         if let text = raw.stringValue {
             if let strings = parameter.valueStrings,
                let index = strings.firstIndex(where: { $0.lowercased() == text.lowercased() }) {
-                return parameter.minValue + AUValue(index)
+                return parameter.value(ofOption: index)
             }
-            if let number = Double(text) { return min(parameter.maxValue, max(parameter.minValue, AUValue(number))) }
+            if let number = Double(text) { return clamp(number) }
             if let strings = parameter.valueStrings {
                 throw ToolError("\(parameter.displayName): no option “\(text)”. Options: " + strings.joined(separator: ", "))
             }
+            if let value = parameter.parse(text) { return clamp(Double(value)) }
         }
         throw ToolError("\(parameter.displayName): a number \(parameter.minValue)…\(parameter.maxValue) is required")
     }
 
-    static func describe(_ parameter: AUParameter) -> JSONValue {
+    static func describe(_ parameter: any HostParameter) -> JSONValue {
+        // VST3 parameters often go from 0 to 1: two decimals would be too coarse there.
+        let fine = parameter.maxValue - parameter.minValue <= 2
+        func number(_ value: Float) -> JSONValue { .number(fine ? (Double(value) * 10_000).rounded() / 10_000 : round(Double(value))) }
+        let value = parameter.currentValue
         var item: [String: JSONValue] = [
             "id": .string(parameter.identifier),
             "name": .string(parameter.displayName),
-            "value": .number(round(Double(parameter.value))),
-            "min": .number(round(Double(parameter.minValue))),
-            "max": .number(round(Double(parameter.maxValue))),
-            "text": .string(render(parameter.value, parameter)),
+            "value": number(value),
+            "min": number(parameter.minValue),
+            "max": number(parameter.maxValue),
+            "text": .string(render(value, parameter)),
         ]
         if let unit = parameter.unitName, !unit.isEmpty { item["unit"] = .string(unit) }
         if let strings = parameter.valueStrings, !strings.isEmpty { item["choices"] = .array(strings.map(JSONValue.string)) }
-        if !parameter.flags.contains(.flag_IsWritable) { item["readonly"] = .bool(true) }
+        if !parameter.isWritable { item["readonly"] = .bool(true) }
         return .object(item)
     }
 
-    static func render(_ value: AUValue, _ parameter: AUParameter) -> String {
-        var copy = value
-        let text = parameter.string(fromValue: &copy)
-        if !text.isEmpty { return text + (parameter.unitName.map { $0.isEmpty ? "" : " \($0)" } ?? "") }
-        return String(format: "%.3g", value)
+    public static func render(_ value: Float, _ parameter: any HostParameter) -> String {
+        let text = parameter.text(for: value)
+        guard !text.isEmpty else { return String(format: "%.3g", value) }
+        // Some plugins already put the unit into the text.
+        guard let unit = parameter.unitName, !unit.isEmpty, !text.hasSuffix(unit) else { return text }
+        return "\(text) \(unit)"
     }
 
     static func dB(_ amplitude: Float) -> Double {

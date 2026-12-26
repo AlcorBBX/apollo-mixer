@@ -45,14 +45,31 @@ public struct PluginEntry: Identifiable, Sendable, Hashable, Codable {
     public var uad: UADPluginInfo?
     /// For AU: type, subtype, manufacturer — the host creates the plugin from them.
     public var componentCodes: [UInt32]?
-    /// For AU: an effect (processes sound) or an instrument/MIDI. The host only loads effects.
+    /// For VST3/CLAP: which plugin of the bundle, if the scan could tell (`PluginBundle.classID`).
+    public var classID: String?
+    /// For VST3/CLAP: an instrument, as far as the scan could tell without loading the plugin.
+    var bundleIsInstrument = false
+
+    /// For VST3/CLAP: what the CPU host loads.
+    public var bundle: PluginBundle? {
+        guard format == .vst3 || format == .clap, let path else { return nil }
+        return PluginBundle(format: format, path: path, classID: classID)
+    }
+
+    /// An effect (processes sound), not an instrument or a MIDI processor.
     public var isAudioEffect: Bool {
+        if bundle != nil { return !bundleIsInstrument }
         guard let type = componentCodes?.first else { return false }
         return type == kAudioUnitType_Effect || type == kAudioUnitType_MusicEffect
     }
-    /// For AU: an instrument (`aumu`), played by a MIDI chain.
+    /// An instrument, played by a MIDI chain.
     public var isInstrument: Bool {
-        componentCodes?.first == kAudioUnitType_MusicDevice
+        bundleIsInstrument || componentCodes?.first == kAudioUnitType_MusicDevice
+    }
+
+    /// UAD plugins in other formats: they have the Apollo slots.
+    public var isUniversalAudio: Bool {
+        vendor.hasPrefix("Universal Audio") || (path?.contains("/Universal Audio/") ?? false)
     }
     /// A ready-made search string: lowercase, without diacritics. Computed once at creation,
     /// otherwise every keystroke in the search re-joined and lowercased 1000+ strings.
@@ -74,8 +91,7 @@ public struct PluginEntry: Identifiable, Sendable, Hashable, Codable {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).lowercased()
     }
 
-    /// Only UAD runs on the Apollo DSP. Third-party plugins use the computer's CPU,
-    /// they can be hung only once the app has a host of its own.
+    /// Only UAD runs on the Apollo DSP. Third-party plugins run on the computer's CPU, in the app's own host.
     public var runsOnApolloDSP: Bool { format == .uad }
 
     public func matches(_ query: String) -> Bool {
@@ -175,11 +191,42 @@ public enum PluginScanner {
                     enumerator.skipDescendants()
                     let resolved = url.resolvingSymlinksInPath().path
                     guard seenPaths.insert(resolved).inserted else { continue }
-                    result.append(entry(forBundle: url, format: kind.format))
+                    result += entries(forBundle: url, format: kind.format)
                 }
             }
         }
         return result
+    }
+
+    /// One entry per plugin of the bundle: a few vendors pack many VST3 plugins into one file.
+    /// Only moduleinfo.json tells that without loading the code; without it the bundle is one entry.
+    static func entries(forBundle url: URL, format: PluginFormat) -> [PluginEntry] {
+        let classes = format == .vst3 ? vst3Classes(url) : []
+        guard classes.count > 1 else {
+            var single = entry(forBundle: url, format: format)
+            single.classID = classes.first?.id
+            single.bundleIsInstrument = single.category?.hasPrefix("Instrument") ?? false
+            return [single]
+        }
+        let shared = entry(forBundle: url, format: format)
+        return classes.map { item in
+            var result = PluginEntry(id: "\(shared.id)#\(item.id)", name: item.name, vendor: item.vendor ?? shared.vendor, format: format,
+                                     category: item.category, version: shared.version, path: shared.path)
+            result.classID = item.id
+            result.bundleIsInstrument = item.category.hasPrefix("Instrument")
+            return result
+        }
+    }
+
+    /// Many VST3 and CLAP plugins don't say what they are until they are loaded. The Audio Unit of the same plugin does.
+    static func markInstruments(_ entries: [PluginEntry]) -> [PluginEntry] {
+        let instruments = Set(entries.filter { $0.format == .au && $0.isInstrument }.map { PluginEntry.fold($0.name) })
+        return entries.map { entry in
+            guard entry.bundle != nil, entry.category == nil, instruments.contains(PluginEntry.fold(entry.name)) else { return entry }
+            var marked = entry
+            marked.bundleIsInstrument = true
+            return marked
+        }
     }
 
     static func entry(forBundle url: URL, format: PluginFormat) -> PluginEntry {
@@ -212,15 +259,27 @@ public enum PluginScanner {
 
     /// `Contents/Resources/moduleinfo.json` from VST3 SDK 3.7+: it has the vendor and subcategories without loading the plugin.
     static func vst3ModuleInfo(_ url: URL) -> (vendor: String?, category: String?)? {
-        let file = url.appendingPathComponent("Contents/Resources/moduleinfo.json")
-        guard let data = try? Data(contentsOf: file),
-              let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed, .json5Allowed]) as? [String: Any] else { return nil }
+        guard let object = moduleInfo(url) else { return nil }
         let factory = object["Factory Info"] as? [String: Any]
         let classes = object["Classes"] as? [[String: Any]] ?? []
         let audio = classes.first { ($0["Category"] as? String) == "Audio Module Class" }
         let sub = (audio?["Sub Categories"] as? [String])?.joined(separator: "|")
         let vendor = (audio?["Vendor"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (factory?["Vendor"] as? String)
         return (vendor, sub)
+    }
+
+    static func vst3Classes(_ url: URL) -> [(id: String, name: String, vendor: String?, category: String)] {
+        let classes = moduleInfo(url)?["Classes"] as? [[String: Any]] ?? []
+        return classes.compactMap { item in
+            guard item["Category"] as? String == "Audio Module Class", let id = item["CID"] as? String, let name = item["Name"] as? String else { return nil }
+            let vendor = (item["Vendor"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            return (id, name, vendor, (item["Sub Categories"] as? [String])?.joined(separator: "|") ?? "")
+        }
+    }
+
+    private static func moduleInfo(_ url: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: url.appendingPathComponent("Contents/Resources/moduleinfo.json")) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed, .json5Allowed]) as? [String: Any]
     }
 
     static func vendorFromCopyright(_ text: String) -> String? {
@@ -316,7 +375,7 @@ public final class PluginCatalog {
             }
         }
         let thirdParty = await Task.detached(priority: .utility) {
-            PluginScanner.audioUnits() + PluginScanner.bundles()
+            PluginScanner.markInstruments(PluginScanner.audioUnits() + PluginScanner.bundles())
         }.value
         found += thirdParty.sorted {
             ($0.vendor, $0.name).0.localizedCaseInsensitiveCompare($1.vendor) == .orderedAscending

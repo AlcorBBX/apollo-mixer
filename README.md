@@ -15,7 +15,7 @@ works on top of the stock driver and Universal Audio software.
 - **Mixer:** preamps (gain, 48V, PAD, Hi-Z, phase, LC), faders, pan, mute/solo, sends to AUX and
   headphones, monitor section (DIM, MUTE, MONO), stereo pairs, meters.
 - **UAD plugins:** inserts and Unison, a catalog with search and licenses, a plugin parameter window.
-- **Third-party plugins on the CPU:** any Audio Units in chains "Apollo input → plugins → VIRTUAL".
+- **Third-party plugins on the CPU:** Audio Units, VST3 and CLAP in chains "Apollo input → plugins → VIRTUAL".
 - **Speakers:** the monitor mix can also play (or play only) on another output device, such as the MacBook speakers or a USB or Bluetooth speaker. It is taken from the Apollo's MON L/R inputs through the CPU host; "only speakers" mutes the Apollo monitors.
 - **MIDI instruments:** a MIDI keyboard connected to the Mac plays an AU instrument (plus effects) on the CPU; the sound arrives on a VIRTUAL strip. No microphone access is needed for that.
 - **Recording devices:** a loopback driver adds inputs that Discord, Voice Memos, OBS or Zoom pick like a microphone. "Apollo Mixer Stream" carries the Stream mix (Apollo inputs such as the vocal mic plus CPU and MIDI chains, each with its own level), and every CPU chain can have an input of its own. Installed from Settings → CPU plugins (administrator password).
@@ -99,7 +99,7 @@ DEVELOPER_ID="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=apollo-not
 
 With `DEVELOPER_ID`, the app and `apollo-mcp` are signed with the hardened runtime, a timestamp and
 the entitlements from `scripts/ApolloMixer.entitlements` (`audio-input` for the Apollo inputs and
-`disable-library-validation` to load third-party Audio Units into the process). With
+`disable-library-validation` to load third-party plugins into the process). With
 `NOTARY_PROFILE`, the build is also sent for notarization (`notarytool submit --wait`) and the
 ticket is stapled with `stapler staple`. Without these variables the steps are skipped.
 
@@ -170,18 +170,19 @@ For stdio-only clients (Claude Desktop), the `.app` contains the bridge
 
 | Path | What's there |
 |---|---|
-| `Sources/ApolloMixerKit` | Engine connection, the mixer model, MCP, the plugin catalog, the AU host, updates |
+| `Sources/ApolloMixerKit` | Engine connection, the mixer model, MCP, the plugin catalog, the CPU plugin host, updates |
+| `Sources/CPluginHost` | VST3 and CLAP behind a C API; the vendored headers are MIT-licensed |
 | `Sources/ApolloMixer` | The SwiftUI app |
 | `Sources/apollo-mcp` | A stdio → HTTP bridge for MCP clients |
 | `Tests/ApolloMixerKitTests` | Tests (no hardware: the Engine is faked) |
 | `scripts/` | `.app` build, the signing certificate, entitlements |
 | `Resources/AppIcon` | The icon: the source script and the PNG |
 | `Resources/Localization` | Translations (`<lang>.lproj`) |
-| `docs/architecture.md` | How the app works: MCP, updates, plugins, the AU host |
+| `docs/architecture.md` | How the app works: MCP, updates, plugins, the CPU plugin host |
 
 ## Limitations
 
-- Plugins that exist only as VST3 or CLAP aren't supported yet (the host works with Audio Units).
+- A VST3 file that holds several plugins is listed as one unless it has `moduleinfo.json`.
 - Tested on a single device: an Apollo Twin X Gen 2 over Thunderbolt.
 
 ## License

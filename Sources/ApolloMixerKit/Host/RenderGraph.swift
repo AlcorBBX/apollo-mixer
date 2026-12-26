@@ -1,5 +1,6 @@
 import AudioToolbox
 import AVFoundation
+import CPluginHost
 import Foundation
 
 /// Everything the audio thread touches in one cycle. Built entirely on the main thread, then swapped in
@@ -26,8 +27,15 @@ final class RenderGraph: @unchecked Sendable {
     /// Rendering goes through the v2 API (`AudioUnitRender` + an input callback on the unit itself), not through
     /// `AUAudioUnit.renderBlock`: the v3 bridge for some AUv2 plugins (Antares Auto-Tune and other JUCE ones)
     /// doesn't call the input pull block, and the plugin processes garbage — silence or pinning at 0 dBFS.
+    ///
+    /// VST3 and CLAP plugins are called directly (`aph_render`): it refuses instead of waiting while the main
+    /// thread restarts the plugin, and then the signal passes it by.
     final class Stage: @unchecked Sendable {
-        let unit: AudioUnit
+        /// An Audio Unit, or `nil` for a VST3/CLAP plugin.
+        let unit: AudioUnit?
+        private let plugin: OpaquePointer?
+        /// Keeps the VST3/CLAP plugin's memory while the graph is alive.
+        private let owner: BundleHandle?
         let inputChannels: Int
         let outputChannels: Int
         /// Where the plugin pulls its input from: the pointers are set before render is called.
@@ -44,6 +52,8 @@ final class RenderGraph: @unchecked Sendable {
 
         init(unit: AudioUnit, hasInput: Bool, inputChannels: Int, outputChannels: Int, bypass: UnsafeMutablePointer<Bool>, acceptsMIDI: Bool = false) {
             self.unit = unit
+            plugin = nil
+            owner = nil
             self.inputChannels = inputChannels
             self.outputChannels = outputChannels
             self.bypass = bypass
@@ -61,6 +71,20 @@ final class RenderGraph: @unchecked Sendable {
                 return noErr
             }, inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
             AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
+        }
+
+        /// A VST3 or CLAP plugin, already active.
+        init(plugin: BundleHandle, bypass: UnsafeMutablePointer<Bool>) {
+            unit = nil
+            self.plugin = plugin.raw
+            owner = plugin
+            inputChannels = max(1, Int(aph_input_channels(plugin.raw)))
+            outputChannels = max(1, Int(aph_output_channels(plugin.raw)))
+            self.bypass = bypass
+            acceptsMIDI = aph_accepts_midi(plugin.raw)
+            source = .allocate(capacity: 2)
+            source.initialize(repeating: nil, count: 2)
+            output = AudioBufferList.allocate(maximumBuffers: outputChannels)
         }
 
         deinit {
@@ -89,12 +113,21 @@ final class RenderGraph: @unchecked Sendable {
         func sendMIDI(_ words: UnsafeMutablePointer<MIDIWord>, count: Int) {
             for index in 0..<count {
                 let word = words[index]
+                if let plugin {
+                    aph_send_midi(plugin, UInt8((word >> 16) & 0xFF), UInt8((word >> 8) & 0x7F), UInt8(word & 0x7F))
+                    continue
+                }
+                guard let unit else { return }
                 MusicDeviceMIDIEvent(unit, (word >> 16) & 0xFF, (word >> 8) & 0x7F, word & 0x7F, 0)
             }
         }
 
         /// A single plugin call: the input is taken from `source`, the output goes to `output`.
         func render(_ timestamp: UnsafePointer<AudioTimeStamp>, frames: Int) -> OSStatus {
+            if let plugin {
+                return aph_render(plugin, source[0], source[1], scratch.left, scratch.right, Int32(frames))
+            }
+            guard let unit else { return kAudioUnitErr_Uninitialized }
             var flags = AudioUnitRenderActionFlags()
             return AudioUnitRender(unit, &flags, timestamp, 0, UInt32(frames), output.unsafeMutablePointer)
         }

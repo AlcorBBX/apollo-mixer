@@ -23,9 +23,9 @@ public final class MixerToolbox {
     Levels are in dB, pan goes from -1 (left) to 1 (right). The user sees in the app what you are doing \
     and can take control back: then writes return an error, reads still work. \
     Enabling 48V, changing the sample rate/clock and abruptly raising the monitor volume require human confirmation in the app window. \
-    Only UAD plugins go into the Apollo slots. Third-party Audio Units run on the Mac's CPU in CPU chains \
+    Only UAD plugins go into the Apollo slots. Third-party plugins (Audio Units, VST3, CLAP) run on the Mac's CPU in CPU chains \
     (get_cpu_chains, create_cpu_chain, add_cpu_plugin, set_cpu_plugin): Apollo input → plugins → a VIRTUAL pair \
-    that arrives in the mixer as its own strip. VST3/CLAP-only plugins aren't supported yet. \
+    that arrives in the mixer as its own strip. \
     Headphone and LINE 3/4 mixes (cue): get_output_mix and set_output_mix; source MIX — the output listens to the main mix, \
     CUE — its own mix built from sends. ALT monitors: set_alt_monitor.
     """
@@ -150,7 +150,7 @@ public final class MixerToolbox {
             MCPTool(
                 name: "list_plugins",
                 title: "Plugin catalog",
-                description: "All plugins on the computer: UAD (from the Engine, with license and Unison) and third-party AU/VST3/VST/CLAP. Third-party AUs go into CPU chains (add_cpu_plugin), not into the Apollo slots.",
+                description: "All plugins on the computer: UAD (from the Engine, with license and Unison) and third-party AU/VST3/VST/CLAP. Third-party AU, VST3 and CLAP plugins go into CPU chains (add_cpu_plugin), not into the Apollo slots.",
                 inputSchema: Schema.object([
                     "query": Schema.string("Search by name, vendor, category"),
                     "format": Schema.enumeration(PluginFormat.allCases.map(\.rawValue), "This format only"),

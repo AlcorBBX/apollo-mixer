@@ -52,6 +52,9 @@ final class AppModel {
             guard let self else { return }
             HostPluginWindows.shared.open(id, host: self.host)
         }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [host] _ in
+            MainActor.assumeIsolated { host.shutdown() }
+        }
     }
 
     // MARK: - Strips

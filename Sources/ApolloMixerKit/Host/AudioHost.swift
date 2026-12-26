@@ -11,16 +11,25 @@ public struct HostPluginSlot: Codable, Identifiable, Equatable, Sendable {
     public var vendor: String
     public var codes: [UInt32]
     public var bypass = false
-    /// `AUAudioUnit.fullState` as a plist: the preset and all of the plugin's settings.
+    /// The preset and all of the plugin's settings: `AUAudioUnit.fullState` as a plist, or a VST3/CLAP state.
     public var state: Data?
+    /// A VST3 or CLAP plugin; `nil` for an Audio Unit.
+    public var bundle: PluginBundle?
+
+    /// `codes` of a VST3/CLAP slot: an app version without their support finds no such Audio Unit and shows an error.
+    static let noCodes: [UInt32] = [0, 0, 0]
+
+    public var format: PluginFormat { bundle?.format ?? .au }
 
     public var componentDescription: AudioComponentDescription {
         AudioComponentDescription(componentType: codes[0], componentSubType: codes[1], componentManufacturer: codes[2], componentFlags: 0, componentFlagsMask: 0)
     }
 
-    /// An instrument or a MIDI-controlled effect: it gets the chain's MIDI.
+    /// An instrument or a MIDI-controlled effect: it gets the chain's MIDI. A VST3/CLAP plugin tells by itself
+    /// once it is created (`RenderGraph.Stage.acceptsMIDI`), so here it only may.
     public var acceptsMIDI: Bool {
-        codes.first == kAudioUnitType_MusicDevice || codes.first == kAudioUnitType_MusicEffect
+        if bundle != nil { return true }
+        return codes.first == kAudioUnitType_MusicDevice || codes.first == kAudioUnitType_MusicEffect
     }
 }
 
@@ -140,7 +149,7 @@ public struct HostSettings: Codable, Equatable, Sendable {
     }
 }
 
-/// Host for third-party AU plugins. Apollo can't load them into its DSP, so the input sound
+/// Host for third-party plugins (Audio Units, VST3, CLAP). Apollo can't load them into its DSP, so the input sound
 /// is taken from the driver, processed on the CPU and returned on the VIRTUAL channels,
 /// which show up in the mixer as ordinary strips.
 ///
@@ -189,7 +198,7 @@ public final class AudioHost {
     public private(set) var speakersError: String?
 
     @ObservationIgnored private var io: HALIO?
-    @ObservationIgnored private var units: [UUID: AVAudioUnit] = [:]
+    @ObservationIgnored private var units: [UUID: any HostedPluginEngine] = [:]
     @ObservationIgnored private var bypassFlags: [UUID: UnsafeMutablePointer<Bool>] = [:]
     @ObservationIgnored private var graphChains: [UUID: RenderGraph.Chain] = [:]
     @ObservationIgnored private var meterTask: Task<Void, Never>?
@@ -312,7 +321,11 @@ public final class AudioHost {
     /// shouldn't poke the device.
     public var closeDelay: Duration = .seconds(2)
 
-    public func unit(for pluginID: UUID) -> AVAudioUnit? { units[pluginID] }
+    /// The plugin is about to be unloaded: its window must be closed.
+    @ObservationIgnored public var onPluginRemoved: ((UUID) -> Void)?
+
+    /// The created plugin of a slot: its parameters, latency and window.
+    public func hosted(_ pluginID: UUID) -> (any HostedPlugin)? { units[pluginID] }
 
     /// "MIC/LINE/HIZ 1" or "VIRTUAL 1/2" by device channel numbers.
     public func channelLabel(_ channels: [Int], output: Bool) -> String {
@@ -402,7 +415,7 @@ public final class AudioHost {
         let frames = chain.isMIDI || !onApollo
             ? Double(device.outputLatency + 2 * buffer)
             : Double(device.inputLatency + device.outputLatency + 2 * buffer)
-        let plugins = chain.plugins.filter { !$0.bypass }.compactMap { units[$0.id]?.auAudioUnit.latency }.reduce(0, +)
+        let plugins = chain.plugins.filter { !$0.bypass }.compactMap { units[$0.id]?.latency }.reduce(0, +)
         return frames / max(device.sampleRate, 1) * 1000 + plugins * 1000
     }
 
@@ -443,6 +456,13 @@ public final class AudioHost {
             settings.running = false
             persist()
         }
+    }
+
+    /// The app quits. VST3 and CLAP plugins must be gone before the process exits: their global destructors run then,
+    /// and some plugins (Sonnox VoxD) abort if an instance is still alive.
+    public func shutdown() {
+        if state != .stopped { stop(remember: false) } else { captureStates() }
+        for (id, plugin) in units where plugin is BundlePlugin { release(id) }
     }
 
     public func setBufferFrames(_ frames: Int) async {
@@ -598,14 +618,18 @@ public final class AudioHost {
 
     // MARK: - Plugins
 
-    /// Puts an AU effect at the end of a chain (or at position `at`).
+    /// Puts a plugin at the end of a chain (or at position `at`).
     @discardableResult
     public func addPlugin(_ entry: PluginEntry, to chainID: UUID, at position: Int? = nil) async -> UUID? {
-        guard let codes = entry.componentCodes, codes.count == 3 else {
-            pluginErrors[chainID] = String(localized: "\(entry.name): this is not an Audio Unit")
+        let slot: HostPluginSlot
+        if let codes = entry.componentCodes, codes.count == 3 {
+            slot = HostPluginSlot(name: entry.name, vendor: entry.vendor, codes: codes)
+        } else if let bundle = entry.bundle {
+            slot = HostPluginSlot(name: entry.name, vendor: entry.vendor, codes: HostPluginSlot.noCodes, bundle: bundle)
+        } else {
+            pluginErrors[chainID] = String(localized: "\(entry.name): the CPU host runs only Audio Units, VST3 and CLAP")
             return nil
         }
-        let slot = HostPluginSlot(name: entry.name, vendor: entry.vendor, codes: codes)
         guard let index = settings.chains.firstIndex(where: { $0.id == chainID }) else { return nil }
         let insertAt = min(position ?? settings.chains[index].plugins.count, settings.chains[index].plugins.count)
         settings.chains[index].plugins.insert(slot, at: insertAt)
@@ -663,8 +687,7 @@ public final class AudioHost {
         for index in settings.chains.indices {
             for slot in settings.chains[index].plugins.indices {
                 let id = settings.chains[index].plugins[slot].id
-                guard let state = units[id]?.auAudioUnit.fullState,
-                      let data = try? PropertyListSerialization.data(fromPropertyList: state, format: .binary, options: 0) else { continue }
+                guard let data = units[id]?.stateData else { continue }
                 settings.chains[index].plugins[slot].state = data
             }
         }
@@ -684,7 +707,7 @@ public final class AudioHost {
     public func restoreChains(_ target: [HostChainConfig]) async -> Int {
         captureStates()
         func layout(_ chains: [HostChainConfig]) -> [[String]] {
-            chains.map { [$0.id.uuidString, "\($0.inputs)", "\($0.outputs)", "\(String(describing: $0.midi))"] + $0.plugins.map { "\($0.id)|\($0.codes)" } }
+            chains.map { [$0.id.uuidString, "\($0.inputs)", "\($0.outputs)", "\(String(describing: $0.midi))"] + $0.plugins.map { "\($0.id)|\($0.codes)|\($0.bundle?.path ?? "")|\($0.bundle?.classID ?? "")" } }
         }
         var changes = 0
         if layout(settings.chains) == layout(target) {
@@ -705,9 +728,7 @@ public final class AudioHost {
                     }
                     if let data = slot.state, data != old.state {
                         settings.chains[chainIndex].plugins[slotIndex].state = data
-                        if let state = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
-                            units[slot.id]?.auAudioUnit.fullState = state
-                        }
+                        units[slot.id]?.restore(data)
                         changes += 1
                     }
                 }
@@ -743,20 +764,33 @@ public final class AudioHost {
         defer { loading.remove(slot.id) }
         pluginErrors[slot.id] = nil
         do {
-            let unit = try await AVAudioUnit.instantiate(with: slot.componentDescription, options: [])
-            let au = unit.auAudioUnit
-            if let data = slot.state,
-               let state = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
-                au.fullState = state
+            let unit: any HostedPluginEngine
+            if let bundle = slot.bundle {
+                let plugin = try BundlePlugin(bundle, name: slot.name)
+                // Which plugin of the bundle it is gets fixed on the first load.
+                if bundle != plugin.bundle { remember(plugin.bundle, for: slot.id) }
+                unit = plugin
+            } else {
+                unit = try await AudioUnitPlugin(slot)
             }
-            try Self.configure(au, sampleRate: device.sampleRate)
+            if let data = slot.state { unit.restore(data) }
+            try unit.configure(sampleRate: device.sampleRate)
             units[slot.id] = unit
             let flag = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
             flag.initialize(to: slot.bypass)
             bypassFlags[slot.id] = flag
         } catch {
-            pluginErrors[slot.id] = "\(slot.name): \(error.localizedDescription)"
+            let reason = (error as? HostError)?.description ?? error.localizedDescription
+            pluginErrors[slot.id] = "\(slot.name): \(reason)"
         }
+    }
+
+    private func remember(_ bundle: PluginBundle, for pluginID: UUID) {
+        for index in settings.chains.indices {
+            guard let slot = settings.chains[index].plugins.firstIndex(where: { $0.id == pluginID }) else { continue }
+            settings.chains[index].plugins[slot].bundle = bundle
+        }
+        persist()
     }
 
     /// Stereo on input and output; if the plugin can't, mono variants.
@@ -781,8 +815,9 @@ public final class AudioHost {
     }
 
     private func release(_ pluginID: UUID) {
+        onPluginRemoved?(pluginID)
         if let unit = units.removeValue(forKey: pluginID) {
-            unit.auAudioUnit.deallocateRenderResources()
+            unit.unload()
         }
         // The bypass flag may still be read by the old graph for ~2 s: release later.
         if let flag = bypassFlags.removeValue(forKey: pluginID) {
@@ -811,11 +846,7 @@ public final class AudioHost {
             let midi = config.isMIDI ? midiRings[config.id] : nil
             let stages: [RenderGraph.Stage] = config.plugins.compactMap { slot in
                 guard let unit = units[slot.id], let flag = bypassFlags[slot.id] else { return nil }
-                let au = unit.auAudioUnit
-                guard au.renderResourcesAllocated else { return nil }
-                let inputChannels = au.inputBusses.count > 0 ? Int(au.inputBusses[0].format.channelCount) : 0
-                let outputChannels = Int(au.outputBusses[0].format.channelCount)
-                return RenderGraph.Stage(unit: unit.audioUnit, hasInput: au.inputBusses.count > 0, inputChannels: max(1, inputChannels), outputChannels: max(1, min(2, outputChannels)), bypass: flag, acceptsMIDI: slot.acceptsMIDI)
+                return unit.makeStage(bypass: flag, slot: slot)
             }
             let outputs = Self.playbackOutputs(config.outputs, onApollo: onApollo, deviceOutputs: io.device.outputChannels.count)
             let chain = RenderGraph.Chain(inputs: config.inputs, outputs: outputs, stages: stages, gain: Float(pow(10, config.gainDB / 20)), midi: midi)
@@ -1123,9 +1154,9 @@ public final class AudioHost {
     private func reconfigureUnits(sampleRate: Double) {
         for chain in settings.chains {
             for slot in chain.plugins {
-                guard let au = units[slot.id]?.auAudioUnit else { continue }
+                guard let unit = units[slot.id] else { continue }
                 do {
-                    try Self.configure(au, sampleRate: sampleRate)
+                    try unit.configure(sampleRate: sampleRate)
                 } catch {
                     release(slot.id)
                     pluginErrors[slot.id] = "\(slot.name): \(String(describing: error))"

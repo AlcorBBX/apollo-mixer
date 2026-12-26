@@ -59,6 +59,11 @@ DRIVER="$APP/Contents/Resources/ApolloMixerLoopback.driver"
 for LPROJ in "$ROOT"/Resources/Localization/*.lproj; do
     [ -d "$LPROJ" ] && cp -R "$LPROJ" "$APP/Contents/Resources/"
 done
+# Licenses of the vendored plugin API headers (MIT asks for the notice to go with the program).
+VENDOR="$ROOT/Sources/CPluginHost/vendor"
+mkdir -p "$APP/Contents/Resources/Licenses"
+cp "$VENDOR/vst3/pluginterfaces/LICENSE.txt" "$APP/Contents/Resources/Licenses/VST3-SDK.txt"
+cp "$VENDOR/clap/LICENSE" "$APP/Contents/Resources/Licenses/CLAP.txt"
 # The source root lets the in-app updater rebuild from this checkout; a downloaded build has none.
 SOURCE_ROOT_KEY="  <key>ApolloSourceRoot</key><string>$ROOT</string>"
 [ "${DISTRIBUTION:-0}" = 1 ] && SOURCE_ROOT_KEY=""
