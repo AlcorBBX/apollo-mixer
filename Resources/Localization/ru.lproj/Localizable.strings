@@ -501,7 +501,9 @@
 "ONLY" = "ТОЛЬКО";
 "LEVEL" = "УРОВЕНЬ";
 "The device that plays the monitor mix" = "Устройство, на котором играет мониторный микс";
-"Speakers level. The device's own volume (the keys on the Mac) works too." = "Уровень динамиков. Собственная громкость устройства (клавиши на Mac) тоже работает.";
+"Speakers level in the mix: 0 dB is the same as in the monitors" = "Уровень микса для динамиков: 0 дБ — как в мониторах";
+"VOLUME" = "ГРОМКОСТЬ";
+"The volume of the device itself. The volume keys on the Mac change the system output, so they don't work here while it is the Apollo." = "Громкость самого устройства. Клавиши громкости на Mac меняют системный выход, поэтому, пока это Apollo, на динамики они не действуют.";
 "The monitor mix plays only on the Apollo monitors" = "Мониторный микс играет только на мониторах Apollo";
 "The monitor mix plays on the Apollo monitors and on the speakers" = "Мониторный микс играет и на мониторах Apollo, и на динамиках";
 "The monitor mix plays only on the speakers: the Apollo monitors are muted (MUTE)" = "Мониторный микс играет только на динамиках: мониторы Apollo заглушены (MUTE)";
@@ -510,6 +512,13 @@
 "This Apollo has no MON L/R inputs" = "У этого Apollo нет входов MON L/R";
 "The system output is the Apollo: choose the speakers" = "Системный выход — это Apollo: выбери динамики";
 "The speakers device is disconnected" = "Устройство динамиков отключено";
+"The strip is heard on the speakers. Click — remove it from the speakers only" = "Дорожка слышна на динамиках. Клик — убрать её только с динамиков";
+"The strip is not heard on the speakers, only in the monitors and headphones. Click — bring it back" = "Дорожка не слышна на динамиках, только в мониторах и наушниках. Клик — вернуть";
+"USED BY SPK" = "ЗАНЯТ ДЛЯ SPK";
+"AUX 2 carries the strips that are off for the speakers. It is released when SPK is on for all strips." = "AUX 2 несёт дорожки, выключенные для динамиков. Он освободится, когда SPK включён на всех дорожках.";
+"This Apollo has no AUX 2 inputs: SPK doesn't work" = "У этого Apollo нет входов AUX 2: SPK не работает";
+"SPK needs AUX 2: remove its plugins" = "Для SPK нужен AUX 2: убери с него плагины";
+"SPK needs AUX 2: turn its sends down" = "Для SPK нужен AUX 2: убери посылы на него";
 
 /* VST3 and CLAP loading errors (Sources/CPluginHost). */
 "the CLAP plugin has no factory" = "в плагине CLAP нет фабрики";

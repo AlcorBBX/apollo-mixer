@@ -1,5 +1,6 @@
 import AudioToolbox
 import AVFoundation
+import CApolloLoopback
 import CPluginHost
 import Foundation
 
@@ -243,18 +244,49 @@ final class RenderGraph: @unchecked Sendable {
     }
 
     /// The monitor mix for the speakers: the Apollo's `MON L/R` inputs, scaled, into a ring that the speakers' IO reads.
+    /// The strips that are off for the speakers arrive on `AUX2 L/R` and are subtracted (`SpeakerStrips`).
     final class Mirror: @unchecked Sendable {
+        /// The longest delay of AUX 2 behind the monitor mix.
+        static let maxLag = 1024
+        private static let historySize = 8192 // a power of two, more than maxFrames + maxLag
+        static let captureSize = 16384
+
         let ring: LoopbackRing
         /// Device input channels of the monitor mix: [left, right].
         let inputs: [Int]
+        /// Device input channels with the sum of the strips to leave out: [left, right]. `nil` — nothing is subtracted.
+        let auxInputs: [Int]?
+        /// Subtract AUX 2. Off while AUX 2 belongs to the user.
+        let cut = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
+        /// AUX 2 is this many samples behind the monitor mix, so the mix is delayed by as much.
+        let lag = UnsafeMutablePointer<Int>.allocate(capacity: 1)
+        private let history: [UnsafeMutablePointer<Float>]
+        private var historyPosition = 0
+        private let scratch = StereoBuffer()
+        /// A stretch of both signals for measuring `lag`: [mix, aux], left + right.
+        private let capture: [UnsafeMutablePointer<Float>]
+        private var captured = 0
+        /// 0 — idle, 1 — the audio thread records, 2 — ready for the main thread.
+        private let captureState = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
         /// Linear level; the main thread changes it without rebuilding the graph.
         let gain = UnsafeMutablePointer<Float>.allocate(capacity: 1)
         /// Peaks [left, right] for the UI.
         let peaks = UnsafeMutablePointer<Float>.allocate(capacity: 2)
 
-        init(ring: LoopbackRing, inputs: [Int], gain: Float) {
+        init(ring: LoopbackRing, inputs: [Int], gain: Float, auxInputs: [Int]? = nil, cut: Bool = false, lag: Int = 0) {
             self.ring = ring
             self.inputs = inputs
+            self.auxInputs = auxInputs
+            self.cut.initialize(to: cut)
+            self.lag.initialize(to: min(max(0, lag), Self.maxLag))
+            captureState.initialize(to: 0)
+            func buffer(_ size: Int) -> UnsafeMutablePointer<Float> {
+                let pointer = UnsafeMutablePointer<Float>.allocate(capacity: size)
+                pointer.initialize(repeating: 0, count: size)
+                return pointer
+            }
+            history = [buffer(Self.historySize), buffer(Self.historySize)]
+            capture = [buffer(Self.captureSize), buffer(Self.captureSize)]
             self.gain.initialize(to: gain)
             peaks.initialize(repeating: 0, count: 2)
         }
@@ -262,14 +294,72 @@ final class RenderGraph: @unchecked Sendable {
         deinit {
             gain.deallocate()
             peaks.deallocate()
+            cut.deallocate()
+            lag.deallocate()
+            captureState.deallocate()
+            (history + capture).forEach { $0.deallocate() }
+        }
+
+        /// Main thread: asks the audio thread to record a stretch, unless one is under way or waits to be taken.
+        func requestCapture() {
+            guard al_atomic_load_i64(captureState) == 0 else { return }
+            captured = 0
+            al_atomic_store_i64(captureState, 1)
+        }
+
+        /// Main thread: the recorded stretch, once.
+        func takeCapture() -> (mix: [Float], aux: [Float])? {
+            guard al_atomic_load_i64(captureState) == 2 else { return nil }
+            let result = (Array(UnsafeBufferPointer(start: capture[0], count: Self.captureSize)),
+                          Array(UnsafeBufferPointer(start: capture[1], count: Self.captureSize)))
+            al_atomic_store_i64(captureState, 0)
+            return result
+        }
+
+        private func channel(_ index: Int, _ input: UnsafeMutableAudioBufferListPointer, _ valid: Bool) -> UnsafeMutablePointer<Float>? {
+            guard valid, index < input.count else { return nil }
+            return input[index].mData?.assumingMemoryBound(to: Float.self)
+        }
+
+        private func record(input: UnsafeMutableAudioBufferListPointer, inputValid: Bool, auxInputs: [Int], frames: Int) {
+            guard al_atomic_load_i64(captureState) == 1 else { return }
+            guard let mixL = channel(inputs[0], input, inputValid), let mixR = channel(inputs[1], input, inputValid),
+                  let auxL = channel(auxInputs[0], input, inputValid), let auxR = channel(auxInputs[1], input, inputValid) else {
+                captured = 0 // the stretch must have no gaps
+                return
+            }
+            let count = min(frames, Self.captureSize - captured)
+            for i in 0..<count {
+                capture[0][captured + i] = mixL[i] + mixR[i]
+                capture[1][captured + i] = auxL[i] + auxR[i]
+            }
+            captured += count
+            if captured == Self.captureSize { al_atomic_store_i64(captureState, 2) }
+        }
+
+        /// The monitor mix of one side, delayed by `lag`, without the strips on AUX 2.
+        private func subtract(side: Int, source: UnsafeMutablePointer<Float>?, aux: UnsafeMutablePointer<Float>?, frames: Int) -> UnsafeMutablePointer<Float> {
+            let mask = Self.historySize - 1
+            let past = history[side]
+            let target = side == 0 ? scratch.left : scratch.right
+            let delay = min(max(0, lag.pointee), Self.maxLag)
+            let removing = cut.pointee ? aux : nil
+            for i in 0..<frames {
+                let position = historyPosition + i
+                past[position & mask] = source?[i] ?? 0
+                target[i] = past[(position - delay) & mask] - (removing?[i] ?? 0)
+            }
+            return target
         }
 
         func process(input: UnsafeMutableAudioBufferListPointer, inputValid: Bool, frames: Int) {
             let level = gain.pointee
-            for (side, channel) in inputs.prefix(2).enumerated() {
-                var source: UnsafeMutablePointer<Float>?
-                if inputValid, channel < input.count, let data = input[channel].mData {
-                    source = data.assumingMemoryBound(to: Float.self)
+            if let auxInputs { record(input: input, inputValid: inputValid, auxInputs: auxInputs, frames: frames) }
+            defer { historyPosition = (historyPosition + frames) & (Self.historySize - 1) }
+            for (side, index) in inputs.prefix(2).enumerated() {
+                var source = channel(index, input, inputValid)
+                if let auxInputs {
+                    source = subtract(side: side, source: source, aux: channel(auxInputs[side], input, inputValid), frames: frames)
                 }
                 ring.write(channel: side, from: source, gain: level, frames: frames)
                 if let source { peaks[side] = max(peaks[side], RenderGraph.peak(source, frames) * level) }

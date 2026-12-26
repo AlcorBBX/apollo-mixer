@@ -75,6 +75,8 @@ public final class MixerState {
     public var history = MixerHistory()
 
     @ObservationIgnored public let session: EngineSession
+    /// Properties the app has borrowed (AUX 2 for the speakers) with the user's own values: these go into snapshots.
+    @ObservationIgnored var snapshotOverrides: [String: JSONValue] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var meterTimer: Task<Void, Never>?
     @ObservationIgnored private var subscribed: [(path: String, recursive: Bool)] = []
@@ -249,6 +251,14 @@ public final class MixerState {
     private func handle(_ event: SessionEvent) {
         switch event {
         case .message(let message):
+            if let node = Self.meterNode(message.path) {
+                // A reply to `pollMeters`.
+                polledMeters.remove(node)
+                if let data = message.data {
+                    for (key, info) in PropertyTree.flatten(data, at: node) { meters.stage(key, info.value) }
+                }
+                return
+            }
             guard message.error == nil, let data = message.data,
                   let path = PropertyTree.propertyPath(fromMessagePath: message.path) else { return }
             apply(path, data)
@@ -267,6 +277,7 @@ public final class MixerState {
 
     private func apply(_ path: String, _ value: JSONValue) {
         if Self.isMeter(path) {
+            if path != "/MeterPulse" { lastMeterPush = .now }
             meters.stage(path, value)
             return
         }
@@ -288,12 +299,54 @@ public final class MixerState {
 
     private func startMeterTimer() {
         meterTimer?.cancel()
+        polledMeters.removeAll()
         meterTimer = Task { [weak self] in
+            var tick = 0
+            var nodes: [String] = []
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(33))
-                self?.meters.flush()
+                guard let self else { return }
+                if tick % 30 == 0 { nodes = self.metersToPoll() }
+                if tick % 2 == 0 { await self.pollMeters(nodes) }
+                tick += 1
+                self.meters.flush()
             }
         }
+    }
+
+    /// The Engine sometimes stops pushing meters to its subscribers (properties still come), while `get` returns
+    /// fresh levels. After a second without a push the shown meters are asked for ~15 times a second.
+    @ObservationIgnored private var lastMeterPush = ContinuousClock.now
+    @ObservationIgnored private var polledMeters: Set<String> = []
+    @ObservationIgnored private var lastPoll = ContinuousClock.now
+
+    private func pollMeters(_ nodes: [String]) async {
+        let now = ContinuousClock.now
+        guard now - lastMeterPush > .seconds(1) else { return }
+        // The previous round must be answered first; a lost reply holds the polling for a second at most.
+        guard polledMeters.isEmpty || now - lastPoll > .seconds(1) else { return }
+        lastPoll = now
+        polledMeters = Set(nodes)
+        for node in nodes {
+            do { try await session.request(node, query: ["recursive": "1"]) } catch { return }
+        }
+    }
+
+    /// Meters the mixer shows: visible strips, AUX returns and the first pair of every output.
+    func metersToPoll() -> [String] {
+        let device = "/devices/0"
+        let strips = visibleInputs.flatMap { index in
+            (bool("\(device)/inputs/\(index)/Stereo") ? [0, 1] : [0]).map { "\(device)/inputs/\(index)/meters/\($0)" }
+        }
+        let others = childIndices(of: device + "/auxs").map { "\(device)/auxs/\($0)" } + childIndices(of: device + "/outputs").map { "\(device)/outputs/\($0)" }
+        return strips + others.flatMap { node in meters.meterIndices(of: node).prefix(2).map { "\(node)/meters/\($0)" } }
+    }
+
+    /// `…/meters/N` — the node itself, not one of its values.
+    static func meterNode(_ path: String) -> String? {
+        let parts = path.split(separator: "/")
+        guard parts.count >= 2, parts[parts.count - 2] == "meters", Int(parts[parts.count - 1]) != nil else { return nil }
+        return path
     }
 
     // MARK: - Writing
@@ -327,6 +380,13 @@ public final class MixerState {
         remember(path, value, source: .user)
         apply(path, value)
         enqueue(path) { try await $0.set(path, value, continuous: continuous) }
+    }
+
+    /// A write the app makes by itself to follow another change: it isn't a step of the undo history.
+    func setAutomatically(_ path: String, _ value: JSONValue) {
+        apply(path, value)
+        let wire = Self.wireValue(path, value)
+        enqueue(path) { try await $0.set(path, wire) }
     }
 
     // MARK: - Plugin parameters from the UI (gesture: touch, values, release)

@@ -42,6 +42,8 @@ struct InputStrip: View {
                 }
             }
 
+            if app.host.settings.speakers.route.usesSpeakers { speakersToggle }
+
             FaderWithMeters(base: base, meterPaths: meterPaths)
 
             latencyLabel
@@ -56,6 +58,17 @@ struct InputStrip: View {
         } message: {
             Text("Ribbon and some dynamic microphones can be damaged. Turn down the monitor volume before enabling.")
         }
+    }
+
+    /// Whether the strip is heard on the speakers (the second output device).
+    private var speakersToggle: some View {
+        let host = app.host
+        let on = HostToolbox.isOnSpeakers(host: host, strip: index)
+        return ChipToggle(title: "SPK", isOn: on, tint: Theme.power) {
+            HostToolbox.setOnSpeakers(host: host, strip: index, !on)
+        }
+        .help(on ? String(localized: "The strip is heard on the speakers. Click — remove it from the speakers only")
+                 : String(localized: "The strip is not heard on the speakers, only in the monitors and headphones. Click — bring it back"))
     }
 
     private var meterPaths: [String] {
@@ -278,6 +291,7 @@ struct FaderWithMeters: View {
 /// AUX return `/devices/0/auxs/N`.
 struct AuxStrip: View {
     @Environment(MixerState.self) private var mixer
+    @Environment(AppModel.self) private var app
     let index: Int
     private var base: String { "/devices/0/auxs/\(index)" }
 
@@ -285,6 +299,12 @@ struct AuxStrip: View {
         VStack(spacing: 8) {
             StripHeader(base: base, namePath: base + "/Name", fallback: "AUX \(index + 1)")
             InsertList(base: base)
+            if index == 1, app.host.stripCutActive {
+                Text("USED BY SPK")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.power)
+                    .help("AUX 2 carries the strips that are off for the speakers. It is released when SPK is on for all strips.")
+            }
             HStack(spacing: 4) {
                 let post = mixer.bool(base + "/SendPostFader")
                 ChipToggle(title: post ? "POST" : "PRE", isOn: post, tint: Theme.power) {
@@ -506,8 +526,21 @@ struct SpeakersControl: View {
                         .fill(host.speakersActive && (host.speakersPeaks.max() ?? 0) > 0.001 ? Color.green : Theme.well)
                         .frame(width: 6, height: 6)
                 }
-                .help("Speakers level. The device's own volume (the keys on the Mac) works too.")
-                if let problem = host.speakersProblem {
+                .help("Speakers level in the mix: 0 dB is the same as in the monitors")
+                if let volume = host.speakersVolume {
+                    HStack(spacing: 6) {
+                        Knob(value: volume, size: 24, tint: Theme.power) { host.setSpeakersVolume($0) }
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("VOLUME").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.label)
+                            Text("\(Int((volume * 100).rounded()))%")
+                                .font(.system(size: 10).monospacedDigit())
+                                .foregroundStyle(Theme.text)
+                        }
+                        Spacer().frame(width: 6)
+                    }
+                    .help("The volume of the device itself. The volume keys on the Mac change the system output, so they don't work here while it is the Apollo.")
+                }
+                if let problem = host.speakersProblem ?? host.stripsProblem {
                     Text(problem)
                         .font(.system(size: 9))
                         .foregroundStyle(.orange)

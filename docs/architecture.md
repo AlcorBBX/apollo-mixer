@@ -88,6 +88,9 @@ Code: `Sources/ApolloMixerKit/Model/TalkbackAndPrint.swift`.
 - The search string is computed once when an entry is created (`PluginEntry.searchKey`), the per-format counters during scanning.
 - The search result is kept in the window state and recomputed 120 ms after the last keystroke, not on every redraw.
 - At rest the Engine sends only meters (~170 messages/s). On subscription it sends ~15k properties at once: a one-off load at startup.
+- The Engine can stop pushing meters (seen after four days of uptime): `subscribe` returns only the first value, while properties
+  and `MeterPulse` still come and `get` returns fresh levels. After a second without a push `MixerState` polls the shown meters
+  by `get …/meters/N?recursive=1` ~15 times a second (a round takes 1–4 ms) until the pushes come back.
 
 ## Third-party plugins on the CPU (AU, VST3, CLAP)
 
@@ -237,7 +240,21 @@ Apollo monitor mix → MON L/R driver inputs (2, 3) → RenderGraph.Mirror → L
   before the monitor mute and level. If the speakers go silent in "only" mode, the tap is post-mute.
 - Without the Apollo the speakers aren't used: the chains already play on the fallback output.
 - Latency: Apollo input latency + the host buffer + the ring target (host buffer + 256 + 128) + the speakers' output latency.
-- UI: the SPEAKERS block in the monitor section (OFF / ALSO / ONLY, device, level). MCP: `get_speakers`, `set_speakers`
+- **SPK on a strip** (`SpeakerStrips`, `HostSpeakersConfig.excludedStrips`): leaves a strip out of the speakers only. `MON L/R`
+  is a finished mix, so the strips that are off are also sent to AUX 2 (post-fader, 0 dB, the strip's pan; a stereo pair — send pan 0)
+  with the return muted, and `RenderGraph.Mirror` subtracts `AUX2 L/R` from the monitor mix.
+  - Measured on a Twin X at 48 kHz: `AUX2 L/R` is taken before the return's mute, has the same level as the strip in `MON L/R`
+    (0.00 dB) and is 68 samples later; subtracting leaves −88…−98 dB. The mix for the speakers is therefore delayed by 68 samples.
+  - The delay is measured again on the live sound every 5 s (`estimateLag`: correlation of whitened signals, only a confident
+    result is taken) and kept per sample rate in `auxLags`.
+  - Muted strips and strips silenced by another strip's solo aren't sent: they aren't in the monitor mix.
+  - AUX 2 is borrowed only when it is free (no sends, no plugins), otherwise `stripsProblem` says why. Its return settings are kept
+    in `auxClaim` and put back when every strip is on or the speakers stop. Snapshots get the user's values (`snapshotOverrides`).
+  - Everything that shares a strip is switched together: CPU chains on one VIRTUAL pair are one SPK button.
+  - Limits: a stereo pair with a narrowed pan and the monitor MONO switch aren't mirrored by the send, so some of the strip may remain.
+- The Mac's volume keys change the system output. While it is the Apollo, they don't reach the speakers, so the block has the
+  device's own VOLUME (`speakersVolume`). `played_peak_db` in `get_speakers` is measured in the device's IOProc.
+- UI: the SPEAKERS block in the monitor section (OFF / ALSO / ONLY, device, level, volume). MCP: `get_speakers`, `set_speakers`
   (a level jump of more than 6 dB, or turning the speakers on above 0 dB, needs a human's approval).
 
 ## Output mixes and ALT monitors

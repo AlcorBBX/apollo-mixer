@@ -340,13 +340,19 @@ final class LoopbackIO: @unchecked Sendable {
     let ring: LoopbackRing
     let device: AudioDeviceInfo
     private var procID: AudioDeviceIOProcID?
+    /// Peak of what was really handed to the device, for diagnostics: written by its thread, reset by the main one.
+    let playedPeak = UnsafeMutablePointer<Float>.allocate(capacity: 1)
 
     init(device: AudioDeviceInfo, ring: LoopbackRing) {
         self.device = device
         self.ring = ring
+        playedPeak.initialize(to: 0)
     }
 
-    deinit { stop() }
+    deinit {
+        stop()
+        playedPeak.deallocate()
+    }
 
     /// `rate` is the Apollo rate the ring holds. With `matchRate` the device is asked to switch to it; if it runs at
     /// another rate, the ring resamples by the ratio of the two.
@@ -364,7 +370,9 @@ final class LoopbackIO: @unchecked Sendable {
         AudioDevices.setBufferFrames(device.id, bufferFrames)
         ring.baseRatio = deviceRate > 0 ? rate / deviceRate : 1
         // Enough for one write burst of the Apollo and one read burst of the device, plus jitter.
-        ring.target = Double(sourceBufferFrames + bufferFrames + 128)
+        // The device may have refused the size: a target below its real burst would mean endless underruns.
+        let burst = max(bufferFrames, AudioDevices.info(device.id)?.bufferFrames ?? bufferFrames)
+        ring.target = Double(sourceBufferFrames) + Double(burst) * max(ring.baseRatio, 1) + 128
         ring.resync()
         var procID: AudioDeviceIOProcID?
         let proc: AudioDeviceIOProc = { _, _, _, _, output, _, client in
@@ -373,7 +381,11 @@ final class LoopbackIO: @unchecked Sendable {
             guard let first = list.first, first.mNumberChannels > 0 else { return noErr }
             let frames = Int(first.mDataByteSize) / (Int(first.mNumberChannels) * MemoryLayout<Float>.size)
             guard frames > 0, frames <= RenderGraph.maxFrames else { return noErr }
-            Unmanaged<LoopbackIO>.fromOpaque(client).takeUnretainedValue().ring.read(into: list, frames: frames)
+            let io = Unmanaged<LoopbackIO>.fromOpaque(client).takeUnretainedValue()
+            io.ring.read(into: list, frames: frames)
+            if let data = first.mData?.assumingMemoryBound(to: Float.self) {
+                io.playedPeak.pointee = max(io.playedPeak.pointee, RenderGraph.peak(data, frames * Int(first.mNumberChannels)))
+            }
             return noErr
         }
         try check(AudioDeviceCreateIOProcID(device.id, proc, Unmanaged.passUnretained(self).toOpaque(), &procID), "loopback IOProc")

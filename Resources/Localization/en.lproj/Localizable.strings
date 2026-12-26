@@ -451,7 +451,9 @@
 "ONLY" = "ONLY";
 "LEVEL" = "LEVEL";
 "The device that plays the monitor mix" = "The device that plays the monitor mix";
-"Speakers level. The device's own volume (the keys on the Mac) works too." = "Speakers level. The device's own volume (the keys on the Mac) works too.";
+"Speakers level in the mix: 0 dB is the same as in the monitors" = "Speakers level in the mix: 0 dB is the same as in the monitors";
+"VOLUME" = "VOLUME";
+"The volume of the device itself. The volume keys on the Mac change the system output, so they don't work here while it is the Apollo." = "The volume of the device itself. The volume keys on the Mac change the system output, so they don't work here while it is the Apollo.";
 "The monitor mix plays only on the Apollo monitors" = "The monitor mix plays only on the Apollo monitors";
 "The monitor mix plays on the Apollo monitors and on the speakers" = "The monitor mix plays on the Apollo monitors and on the speakers";
 "The monitor mix plays only on the speakers: the Apollo monitors are muted (MUTE)" = "The monitor mix plays only on the speakers: the Apollo monitors are muted (MUTE)";
@@ -460,6 +462,13 @@
 "This Apollo has no MON L/R inputs" = "This Apollo has no MON L/R inputs";
 "The system output is the Apollo: choose the speakers" = "The system output is the Apollo: choose the speakers";
 "The speakers device is disconnected" = "The speakers device is disconnected";
+"The strip is heard on the speakers. Click — remove it from the speakers only" = "The strip is heard on the speakers. Click — remove it from the speakers only";
+"The strip is not heard on the speakers, only in the monitors and headphones. Click — bring it back" = "The strip is not heard on the speakers, only in the monitors and headphones. Click — bring it back";
+"USED BY SPK" = "USED BY SPK";
+"AUX 2 carries the strips that are off for the speakers. It is released when SPK is on for all strips." = "AUX 2 carries the strips that are off for the speakers. It is released when SPK is on for all strips.";
+"This Apollo has no AUX 2 inputs: SPK doesn't work" = "This Apollo has no AUX 2 inputs: SPK doesn't work";
+"SPK needs AUX 2: remove its plugins" = "SPK needs AUX 2: remove its plugins";
+"SPK needs AUX 2: turn its sends down" = "SPK needs AUX 2: turn its sends down";
 
 /* VST3 and CLAP loading errors (Sources/CPluginHost). */
 "the CLAP plugin has no factory" = "the CLAP plugin has no factory";

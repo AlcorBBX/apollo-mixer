@@ -92,6 +92,11 @@ public actor EngineSession {
         }
     }
 
+    /// `get` without waiting: the reply arrives in `events()` as a node message (its path has no `/value`).
+    func request(_ path: String, query: [String: String] = [:]) async throws {
+        try await send(MixerCommand(verb: .get, path: path, query: query))
+    }
+
     public func subscribe(_ path: String, recursive: Bool = false) async throws {
         try await send(MixerCommand(verb: .subscribe, path: path, query: recursive ? ["recursive": "1"] : [:]))
     }

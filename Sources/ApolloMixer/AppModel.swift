@@ -13,6 +13,8 @@ final class AppModel {
     let host = AudioHost()
     /// Sessions, scenes, A/B, presets.
     let sessions: SessionManager
+    /// Keeps the strips that are off for the speakers out of them.
+    @ObservationIgnored private let speakerStrips: SpeakerStrips
     @ObservationIgnored let mcp: MCPServer
     @ObservationIgnored private let toolbox: MixerToolbox
     @ObservationIgnored private let hostTools: HostToolbox
@@ -43,6 +45,7 @@ final class AppModel {
         toolbox = MixerToolbox(mixer: mixer, catalog: catalog)
         hostTools = HostToolbox(host: host, mixer: mixer, catalog: catalog)
         sessions = SessionManager(mixer: mixer, host: host)
+        speakerStrips = SpeakerStrips(host: host, mixer: mixer)
         sessionTools = SessionToolbox(sessions: sessions, channels: toolbox)
         toolbox.register(on: mcp)
         toolbox.openPluginWindow = { [weak self] path in self?.pluginWindowRequest = path }
@@ -120,6 +123,7 @@ final class AppModel {
         await mixer.start()
         await catalog.scan(session: mixer.connection == .connected ? mixer.session : nil)
         keepConnected()
+        speakerStrips.start()
         // The plugin host starts on its own if it was enabled last time.
         if host.settings.running { await host.start() }
     }

@@ -72,6 +72,39 @@ public enum AudioDevices {
         return AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
     }
 
+    /// The device's own output volume (what the volume keys change when it is the system output), 0…1.
+    /// `nil` when the device has no such control.
+    public static func outputVolume(_ id: AudioObjectID) -> Double? {
+        guard let element = volumeElements(id).first else { return nil }
+        var address = volumeAddress(element)
+        var value: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr else { return nil }
+        return Double(value)
+    }
+
+    public static func setOutputVolume(_ id: AudioObjectID, _ volume: Double) {
+        for element in volumeElements(id) {
+            var address = volumeAddress(element)
+            var value = Float32(min(max(volume, 0), 1))
+            AudioObjectSetPropertyData(id, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
+        }
+    }
+
+    private static func volumeAddress(_ element: UInt32) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioObjectPropertyScopeOutput, mElement: element)
+    }
+
+    /// The main control, or one per channel (some USB devices).
+    private static func volumeElements(_ id: AudioObjectID) -> [UInt32] {
+        let settable = [kAudioObjectPropertyElementMain, 1, 2].filter { element in
+            var address = volumeAddress(element)
+            var settable: DarwinBoolean = false
+            return AudioObjectHasProperty(id, &address) && AudioObjectIsPropertySettable(id, &address, &settable) == noErr && settable.boolValue
+        }
+        return settable.first == kAudioObjectPropertyElementMain ? [kAudioObjectPropertyElementMain] : settable
+    }
+
     public static func bufferRange(_ id: AudioObjectID) -> ClosedRange<Int> {
         var range = AudioValueRange()
         guard get(id, kAudioDevicePropertyBufferFrameSizeRange, &range) == noErr else { return 32...1024 }

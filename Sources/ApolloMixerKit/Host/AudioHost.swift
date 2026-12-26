@@ -112,6 +112,15 @@ public struct HostSpeakersConfig: Codable, Equatable, Sendable {
     public var deviceUID: String?
     /// Speakers level, dB.
     public var gainDB: Double = 0
+    /// Mixer strips (Engine input index, the left one of a pair) that aren't heard on the speakers.
+    public var excludedStrips: [Int] = []
+    /// AUX 2 is borrowed for `excludedStrips`: what to put back afterwards.
+    public var auxClaim: SpeakerStrips.AuxClaim?
+    /// Measured delay of AUX 2 behind the monitor mix in samples, by sample rate.
+    public var auxLags: [String: Int] = [:]
+
+    /// The delay measured on a Twin X at 48 kHz: the start value until the host measures it.
+    static let defaultAuxLag = 68
 
     public static let gainRange: ClosedRange<Double> = -60...6
 
@@ -122,6 +131,9 @@ public struct HostSpeakersConfig: Codable, Equatable, Sendable {
         route = try container.decodeIfPresent(SpeakerRoute.self, forKey: .route) ?? .monitors
         deviceUID = try container.decodeIfPresent(String.self, forKey: .deviceUID)
         gainDB = try container.decodeIfPresent(Double.self, forKey: .gainDB) ?? 0
+        excludedStrips = try container.decodeIfPresent([Int].self, forKey: .excludedStrips) ?? []
+        auxClaim = try container.decodeIfPresent(SpeakerStrips.AuxClaim.self, forKey: .auxClaim)
+        auxLags = try container.decodeIfPresent([String: Int].self, forKey: .auxLags) ?? [:]
     }
 }
 
@@ -195,7 +207,16 @@ public final class AudioHost {
     public private(set) var speakersDevice: AudioDeviceInfo?
     /// Speakers peaks [left, right], linear.
     public private(set) var speakersPeaks: [Float] = [0, 0]
+    /// Peak of what the speakers device really got, linear.
+    public private(set) var speakersPlayedPeak: Float = 0
+    /// The speakers device's own volume, 0…1; `nil` when it has no control. The Mac's volume keys don't reach it
+    /// while the system output is another device (the Apollo).
+    public private(set) var speakersVolume: Double?
     public private(set) var speakersError: String?
+    /// Why the strips that are off for the speakers are still heard there.
+    public private(set) var stripsProblem: String?
+    /// AUX 2 is subtracted from the monitor mix now.
+    public private(set) var stripCutActive = false
 
     @ObservationIgnored private var io: HALIO?
     @ObservationIgnored private var units: [UUID: any HostedPluginEngine] = [:]
@@ -272,6 +293,12 @@ public final class AudioHost {
 
     /// Apollo driver inputs that carry the monitor mix (`MON L`, `MON R`).
     public var monitorInputs: [Int]? { apollo.flatMap { Self.monitorInputs(in: $0.inputChannels) } }
+
+    /// Apollo driver inputs that carry AUX 2 (`AUX2 L`, `AUX2 R`), before its return's mute.
+    public var auxInputs: [Int]? {
+        guard let names = apollo?.inputChannels, let left = names.firstIndex(of: "AUX2 L"), let right = names.firstIndex(of: "AUX2 R") else { return nil }
+        return [left, right]
+    }
 
     nonisolated static func monitorInputs(in channels: [String]) -> [Int]? {
         guard let left = channels.firstIndex(of: "MON L"), let right = channels.firstIndex(of: "MON R") else { return nil }
@@ -404,6 +431,45 @@ public final class AudioHost {
         }
         rebuild()
         Task { await updateInput() }
+    }
+
+    /// The speakers device's own volume: every program on that device gets louder or quieter.
+    public func setSpeakersVolume(_ volume: Double) {
+        guard let speakersDevice else { return }
+        AudioDevices.setOutputVolume(speakersDevice.id, volume)
+        refreshSpeakersVolume()
+    }
+
+    private func refreshSpeakersVolume() {
+        let volume = speakersDevice.flatMap { AudioDevices.outputVolume($0.id) }
+        if volume != speakersVolume { speakersVolume = volume }
+    }
+
+    /// Turns the subtraction of AUX 2 on or off; `SpeakerStrips` keeps the sends in line with it.
+    func setStripCut(active: Bool, problem: String?) {
+        if stripCutActive != active { stripCutActive = active }
+        if stripsProblem != problem { stripsProblem = problem }
+        graphMirror?.cut.pointee = active
+    }
+
+    private var auxLagKey: String { String(Int(device?.sampleRate ?? 0)) }
+
+    /// Measures the delay of AUX 2 on the live sound: it may differ between models and sample rates.
+    private func measureAuxLag(_ mirror: RenderGraph.Mirror, request: Bool) {
+        guard stripCutActive else { return }
+        if let stretch = mirror.takeCapture() {
+            let key = auxLagKey
+            Task { [weak self] in
+                let lag = await Task.detached(priority: .utility) { SpeakerStrips.estimateLag(mix: stretch.mix, aux: stretch.aux) }.value
+                guard let self, let lag, key == self.auxLagKey, self.graphMirror === mirror else { return }
+                mirror.lag.pointee = lag
+                guard self.settings.speakers.auxLags[key] != lag else { return }
+                self.settings.speakers.auxLags[key] = lag
+                self.persist()
+            }
+        } else if request {
+            mirror.requestCapture()
+        }
     }
 
     nonisolated static func linear(_ dB: Double) -> Float { Float(pow(10, dB / 20)) }
@@ -857,7 +923,8 @@ public final class AudioHost {
         let tap = makeLoopbackTap(for: settings.chains.filter(\.enabled))
         graphLoopback = tap
         let mirror = speakersActive && io.hasInput
-            ? monitorInputs.map { RenderGraph.Mirror(ring: speakersRing, inputs: $0, gain: Self.linear(settings.speakers.gainDB)) }
+            ? monitorInputs.map { RenderGraph.Mirror(ring: speakersRing, inputs: $0, gain: Self.linear(settings.speakers.gainDB), auxInputs: auxInputs,
+                                                        cut: stripCutActive, lag: settings.speakers.auxLags[auxLagKey] ?? HostSpeakersConfig.defaultAuxLag) }
             : nil
         graphMirror = mirror
         io.setGraph(RenderGraph(chains: built, loopback: tap, mirror: mirror))
@@ -890,6 +957,7 @@ public final class AudioHost {
         speakersIO?.stop()
         speakersIO = nil
         speakersPeaks = [0, 0]
+        speakersPlayedPeak = 0
     }
 
     // MARK: - Loopback driver and the Stream mix
@@ -1081,6 +1149,7 @@ public final class AudioHost {
         fallbackDevices = all.filter(\.canPlayChains)
         let defaultUID = AudioDevices.defaultOutputUID()
         speakersDevice = Self.pickSpeakers(all, preferredUID: settings.speakers.deviceUID, defaultUID: defaultUID)
+        refreshSpeakersVolume()
         return Self.pickDevice(all, preferredUID: settings.fallbackOutputUID, defaultUID: defaultUID)
     }
 
@@ -1249,6 +1318,10 @@ public final class AudioHost {
                     self.speakersPeaks = [mirror.peaks[0], mirror.peaks[1]]
                     mirror.peaks[0] = 0
                     mirror.peaks[1] = 0
+                    self.speakersPlayedPeak = self.speakersIO?.playedPeak.pointee ?? 0
+                    self.speakersIO?.playedPeak.pointee = 0
+                    if tick % 10 == 0 { self.refreshSpeakersVolume() }
+                    self.measureAuxLag(mirror, request: tick % 50 == 0)
                 }
                 self.load = io.load
                 self.overloads = io.overloads

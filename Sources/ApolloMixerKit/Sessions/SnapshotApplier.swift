@@ -27,14 +27,18 @@ public struct ApplyReport: Sendable, Equatable {
 }
 
 extension MixerState {
+    private var userValues: [String: JSONValue] {
+        properties.mapValues(\.value).merging(snapshotOverrides) { _, own in own }
+    }
+
     /// Current values of everything that belongs in the snapshot.
     public func captureSnapshotValues() -> [String: JSONValue] {
-        SnapshotScope.capture(properties.mapValues(\.value))
+        SnapshotScope.capture(userValues)
     }
 
     /// The difference between the mixer and the target values (without writing).
     public func diff(to target: [String: JSONValue]) -> SnapshotDiff {
-        SnapshotDiff.compute(current: properties.mapValues(\.value), target: target)
+        SnapshotDiff.compute(current: userValues, target: target)
     }
 
     /// Brings the mixer to the target values, writing only the difference.
