@@ -1,5 +1,5 @@
 @testable import ApolloMixerKit
-import AVFoundation
+@preconcurrency import AVFoundation
 import AudioToolbox
 import Foundation
 import Testing
