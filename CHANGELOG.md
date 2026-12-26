@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/AlcorBBX/apollo-mixer/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+
+### Features
+
+* **host:** Run VST3 and CLAP plugins in CPU chains ([d12614b](https://github.com/AlcorBBX/apollo-mixer/commit/d12614b33dac74ec5287d0adf020ebc3c82d4bc0))
+* **SpeakerStrips:** Leave strips out of the speakers mix ([0a633aa](https://github.com/AlcorBBX/apollo-mixer/commit/0a633aa4c3e101bb7ca3b9ec5a72111263a7bb3a))
+
+
+### Bug Fixes
+
+* **ApolloMixer:** Reopen the window and skip plugin exit crashes ([a333d4d](https://github.com/AlcorBBX/apollo-mixer/commit/a333d4d7886a5f71d48cdc03c363e06979bcd1a6))
+
 ## [0.3.0](https://github.com/AlcorBBX/apollo-mixer/compare/v0.2.0...v0.3.0) (2026-12-09)
 
 
