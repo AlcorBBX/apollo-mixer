@@ -54,7 +54,17 @@ final class AppModel {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [host] _ in
             MainActor.assumeIsolated { host.shutdown() }
+            // `terminate` ends with exit(), which runs the global destructors of every loaded plugin while the
+            // plugins' own threads (JUCE timers, Auto-Tune workers) are still alive: they crash on destroyed mutexes.
+            // Exit handlers run last-registered first, so this one ends the process before any plugin's.
+            atexit { AppModel.exitSkippingDestructors() }
         }
+    }
+
+    /// Ends the process without running global destructors, see `init`.
+    nonisolated private static func exitSkippingDestructors() -> Never {
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        _exit(0)
     }
 
     // MARK: - Strips
@@ -187,7 +197,10 @@ final class AppModel {
                 if let sheet = window.attachedSheet { window.endSheet(sheet) }
             }
             DispatchQueue.main.async { NSApplication.shared.terminate(nil) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { exit(0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [host] in
+                host.shutdown()
+                Self.exitSkippingDestructors()
+            }
         } catch {
             NSSound.beep()
         }

@@ -458,8 +458,8 @@ public final class AudioHost {
         }
     }
 
-    /// The app quits. VST3 and CLAP plugins must be gone before the process exits: their global destructors run then,
-    /// and some plugins (Sonnox VoxD) abort if an instance is still alive.
+    /// The app quits: saves plugin states and releases VST3 and CLAP plugins. If global destructors run at exit,
+    /// some plugins (Sonnox VoxD) abort when an instance is still alive.
     public func shutdown() {
         if state != .stopped { stop(remember: false) } else { captureStates() }
         for (id, plugin) in units where plugin is BundlePlugin { release(id) }
