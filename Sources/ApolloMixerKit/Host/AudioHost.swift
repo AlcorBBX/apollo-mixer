@@ -220,6 +220,8 @@ public final class AudioHost {
 
     @ObservationIgnored private var io: HALIO?
     @ObservationIgnored private var units: [UUID: any HostedPluginEngine] = [:]
+    /// Plugins being created: whoever needs the same one waits for it instead of creating a second.
+    @ObservationIgnored private var loadTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var bypassFlags: [UUID: UnsafeMutablePointer<Bool>] = [:]
     @ObservationIgnored private var graphChains: [UUID: RenderGraph.Chain] = [:]
     @ObservationIgnored private var meterTask: Task<Void, Never>?
@@ -351,8 +353,47 @@ public final class AudioHost {
     /// The plugin is about to be unloaded: its window must be closed.
     @ObservationIgnored public var onPluginRemoved: ((UUID) -> Void)?
 
-    /// The created plugin of a slot: its parameters, latency and window.
+    /// The created plugin of a slot: its parameters, latency and window. `nil` while it isn't loaded:
+    /// plugins of switched-off chains and bypassed ones are loaded only when they are needed (`load`).
     public func hosted(_ pluginID: UUID) -> (any HostedPlugin)? { units[pluginID] }
+
+    /// The plugin of a slot, loaded now if it wasn't: for its window and parameters.
+    /// `nil` if the host is off or the plugin failed to load (see `pluginErrors`).
+    public func load(_ pluginID: UUID) async -> (any HostedPlugin)? {
+        if let unit = units[pluginID] { return unit }
+        guard isEnabled, state != .stopped, let slot = plugin(pluginID)?.slot else { return nil }
+        await instantiate(slot)
+        return units[pluginID]
+    }
+
+    /// Whether the plugin takes part in the sound. Some plugins take seconds to create, block the main thread
+    /// meanwhile and keep timers running afterwards, so the others aren't loaded in advance.
+    nonisolated static func isNeeded(_ slot: HostPluginSlot, in chain: HostChainConfig) -> Bool {
+        chain.enabled && !slot.bypass
+    }
+
+    /// Creates the plugins that are needed and not loaded yet. One that failed isn't tried again until `forgetLoadErrors`.
+    private func loadNeeded() async {
+        // The chains may change while a plugin is being created: look for the next one afresh every time.
+        while isEnabled, state != .stopped, device != nil, let slot = nextToLoad() {
+            await instantiate(slot)
+        }
+    }
+
+    private func nextToLoad() -> HostPluginSlot? {
+        for chain in settings.chains {
+            if let slot = chain.plugins.first(where: {
+                Self.isNeeded($0, in: chain) && units[$0.id] == nil && loadTasks[$0.id] == nil && pluginErrors[$0.id] == nil
+            }) { return slot }
+        }
+        return nil
+    }
+
+    private func forgetLoadErrors() {
+        for slot in settings.chains.flatMap(\.plugins) where units[slot.id] == nil && pluginErrors[slot.id] != nil {
+            pluginErrors[slot.id] = nil
+        }
+    }
 
     /// "MIC/LINE/HIZ 1" or "VIRTUAL 1/2" by device channel numbers.
     public func channelLabel(_ channels: [Int], output: Bool) -> String {
@@ -481,14 +522,17 @@ public final class AudioHost {
         let frames = chain.isMIDI || !onApollo
             ? Double(device.outputLatency + 2 * buffer)
             : Double(device.inputLatency + device.outputLatency + 2 * buffer)
-        let plugins = chain.plugins.filter { !$0.bypass }.compactMap { units[$0.id]?.latency }.reduce(0, +)
+        let active = chain.plugins.filter { !$0.bypass }
+        // The latency of a plugin that isn't loaded is unknown.
+        guard active.allSatisfy({ units[$0.id] != nil || pluginErrors[$0.id] != nil }) else { return nil }
+        let plugins = active.compactMap { units[$0.id]?.latency }.reduce(0, +)
         return frames / max(device.sampleRate, 1) * 1000 + plugins * 1000
     }
 
     // MARK: - Start
 
-    /// Turns the host on. Plugins are created right away (that doesn't need the input), and the Apollo input
-    /// is opened only when there is at least one running plugin.
+    /// Turns the host on. The plugins that take part in the sound are created right away (that doesn't need the input),
+    /// the others when they are needed. The Apollo input is opened only when there is at least one running plugin.
     public func start() async {
         guard !isEnabled || state == .stopped || isFailed else { return }
         watchDevices()
@@ -502,11 +546,8 @@ public final class AudioHost {
         device = target
         if !isRunning { state = .idle }
         refreshLoopback()
-        for chain in settings.chains {
-            for plugin in chain.plugins where units[plugin.id] == nil {
-                await instantiate(plugin)
-            }
-        }
+        forgetLoadErrors()
+        await loadNeeded()
         updateMIDI()
         await updateInput()
     }
@@ -545,10 +586,14 @@ public final class AudioHost {
         return false
     }
 
-    /// Opens or closes the device according to `needsDevice` and `needsInput`. Call after any change to chains and bypass.
+    /// Loads the plugins that became needed and opens or closes the device according to `needsDevice` and `needsInput`.
+    /// Call after any change to chains and bypass.
     public func updateInput() async {
         // Before start() has run, the host only remembers it was on: touching the state here would make
         // start() think it already ran and skip loading the plugins.
+        guard isEnabled, state != .stopped else { return }
+        await loadNeeded()
+        // The host could have been stopped while the plugins were loading.
         guard isEnabled, state != .stopped else { return }
         if needsDevice {
             if let io, needsInput, !io.hasInput {
@@ -737,6 +782,8 @@ public final class AudioHost {
         }
         // Bypass is a flag the audio thread reads itself: the graph isn't rebuilt.
         bypassFlags[pluginID]?.pointee = bypass
+        // Enabling a plugin that failed to load tries again.
+        if !bypass, units[pluginID] == nil, pluginErrors[pluginID] != nil { pluginErrors[pluginID] = nil }
         persist()
         Task { await updateInput() }
     }
@@ -809,26 +856,38 @@ public final class AudioHost {
         settings.chains = target
         changes = max(1, target.count)
         persist()
-        if isRunning {
-            for chain in target {
-                for plugin in chain.plugins { await instantiate(plugin) }
-            }
+        if isEnabled, state != .stopped, !isFailed {
+            // Running or idle: `start()` would do nothing.
+            updateMIDI()
+            await updateInput()
         } else if !target.isEmpty {
             await start()
-            return changes
         }
-        updateMIDI()
-        rebuild()
         return changes
     }
 
     // MARK: - Internals
 
     private func instantiate(_ slot: HostPluginSlot) async {
-        guard let device else { return }
+        if let task = loadTasks[slot.id] {
+            await task.value
+            return
+        }
+        guard device != nil else { return }
         loading.insert(slot.id)
-        defer { loading.remove(slot.id) }
         pluginErrors[slot.id] = nil
+        let task = Task {
+            // Creating a plugin may block the main thread for seconds: let the window draw the progress first.
+            try? await Task.sleep(for: .milliseconds(20))
+            await create(slot)
+            loading.remove(slot.id)
+            loadTasks[slot.id] = nil
+        }
+        loadTasks[slot.id] = task
+        await task.value
+    }
+
+    private func create(_ slot: HostPluginSlot) async {
         do {
             let unit: any HostedPluginEngine
             if let bundle = slot.bundle {
@@ -839,11 +898,16 @@ public final class AudioHost {
             } else {
                 unit = try await AudioUnitPlugin(slot)
             }
-            if let data = slot.state { unit.restore(data) }
+            // While it was being created, the slot could have changed or gone, and the device too.
+            guard let current = self.plugin(slot.id)?.slot, let device else {
+                unit.unload()
+                return
+            }
+            if let data = current.state { unit.restore(data) }
             try unit.configure(sampleRate: device.sampleRate)
             units[slot.id] = unit
             let flag = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
-            flag.initialize(to: slot.bypass)
+            flag.initialize(to: current.bypass)
             bypassFlags[slot.id] = flag
         } catch {
             let reason = (error as? HostError)?.description ?? error.localizedDescription
@@ -1208,12 +1272,9 @@ public final class AudioHost {
         device = target
         if isFailed { state = .idle }
         if rateChanged { reconfigureUnits(sampleRate: target.sampleRate) }
-        // Plugins that couldn't be created without a device are created now.
-        for chain in settings.chains {
-            for plugin in chain.plugins where units[plugin.id] == nil {
-                await instantiate(plugin)
-            }
-        }
+        // Plugins that couldn't be created without a device or at the old rate are created now.
+        forgetLoadErrors()
+        await loadNeeded()
         refreshLoopback()
         updateMIDI()
         await updateInput()
@@ -1308,7 +1369,8 @@ public final class AudioHost {
                     chain.peaks[0] = 0
                     chain.peaks[1] = 0
                 }
-                self.peaks = next
+                // Assigning redraws the strips even if nothing changed.
+                if self.peaks != next { self.peaks = next }
                 if let tap = self.graphLoopback {
                     self.streamPeaks = [tap.peaks[0], tap.peaks[1]]
                     tap.peaks[0] = 0
@@ -1323,8 +1385,10 @@ public final class AudioHost {
                     if tick % 10 == 0 { self.refreshSpeakersVolume() }
                     self.measureAuxLag(mirror, request: tick % 50 == 0)
                 }
-                self.load = io.load
-                self.overloads = io.overloads
+                // Whole percents, as it is shown.
+                let load = (io.load * 100).rounded() / 100
+                if self.load != load { self.load = load }
+                if self.overloads != io.overloads { self.overloads = io.overloads }
                 tick += 1
                 // Every 30 seconds we save whatever was tweaked in the plugin windows.
                 if tick % 300 == 0 { self.captureStates() }

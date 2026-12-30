@@ -203,9 +203,9 @@ struct MeterBar: View {
 
     var body: some View {
         let meters = mixer.meters
-        let level = meters.level(meterPath + "/MeterLevel")
-        let peak = meters.level(meterPath + "/MeterPeakLevel")
-        let clip = meters.clip(meterPath + "/MeterClip")
+        let level = meters.shownLevel(meterPath + "/MeterLevel")
+        let peak = meters.shownLevel(meterPath + "/MeterPeakLevel")
+        let clip = meters.shownClip(meterPath + "/MeterClip")
         VStack(spacing: 2) {
             Rectangle()
                 .fill(clip ? Theme.danger : Theme.well)

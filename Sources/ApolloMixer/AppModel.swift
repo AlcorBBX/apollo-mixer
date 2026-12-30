@@ -55,6 +55,12 @@ final class AppModel {
             guard let self else { return }
             HostPluginWindows.shared.open(id, host: self.host)
         }
+        // The meters aren't redrawn while no window is on screen: hidden, minimized or covered.
+        NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [mixer] _ in
+            MainActor.assumeIsolated {
+                mixer.meters.isVisible = NSApplication.shared.windows.contains { $0.occlusionState.contains(.visible) }
+            }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [host] _ in
             MainActor.assumeIsolated { host.shutdown() }
             // `terminate` ends with exit(), which runs the global destructors of every loaded plugin while the

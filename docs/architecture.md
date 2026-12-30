@@ -91,6 +91,8 @@ Code: `Sources/ApolloMixerKit/Model/TalkbackAndPrint.swift`.
 - The Engine can stop pushing meters (seen after four days of uptime): `subscribe` returns only the first value, while properties
   and `MeterPulse` still come and `get` returns fresh levels. After a second without a push `MixerState` polls the shown meters
   by `get …/meters/N?recursive=1` ~15 times a second (a round takes 1–4 ms) until the pushes come back.
+- Every meter is observed separately (`MeterState.shownLevel`) in steps of 0.25 dB down to −77 dBFS: a bar is redrawn only when it
+  visibly changes. While no window is on screen the bars aren't updated and the polling drops to twice a second.
 
 ## Third-party plugins on the CPU (AU, VST3, CLAP)
 
@@ -114,10 +116,13 @@ Apollo input (ANALOG 1…) → AUHAL input → plugin chain → AUHAL output →
 - Plugin windows: the AUv3 view controller → the AUv2 Cocoa UI → `AUGenericView`. VST3 (`IPlugView`) and CLAP (`gui`) draw into
   `BundleEditorView`; a plugin without a UI gets a list of its parameters.
 - The Apollo input is opened only on demand (`AudioHost.needsInput`): the host is on and there is an enabled chain
-  with at least one created, non-bypassed plugin. An enabled host without such a chain is in the `.idle` state: plugins
-  are created (windows open), AUHAL is closed, the microphone isn't touched. When the need disappears, the input is closed
+  with at least one created, non-bypassed plugin. An enabled host without such a chain is in the `.idle` state:
+  AUHAL is closed, the microphone isn't touched. When the need disappears, the input is closed
   after `closeDelay` (2 s) so a quick bypass back and forth doesn't poke the device; when it appears, the input opens immediately
   (`updateInput()` after any change to chains and bypass). While the input is closed, VIRTUAL is silent and the dry signal is on the input strip.
+- Plugins are created only when they are needed (`AudioHost.isNeeded`): the chain is on and the plugin isn't bypassed. The others are
+  loaded by `updateInput()` once that changes, or by `load(_:)` for their window or parameters, and stay loaded after that.
+  Creating one blocks the main thread (Addictive Drums 2: 2 s, Auto-Tune Access: 1 s), and some keep timers running there.
 - Microphone access (TCC) is needed and is asked for when the input is first opened, not when the host is turned on. TCC remembers the permission against the signing requirement: with the certificate from
   `scripts/make-signing-cert.sh` it is one for all builds, with ad-hoc a new one after every build (README, "Signing").
 - Chain latency: the buffer (64 by default) ×2 + driver latencies + plugin latency; at 48 kHz/64 ≈ 5 ms.

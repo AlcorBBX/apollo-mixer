@@ -15,6 +15,8 @@ final class HostPluginWindows: NSObject, NSWindowDelegate {
 
     private var windows: [UUID: NSWindow] = [:]
     private weak var host: AudioHost?
+    /// Windows waiting for their plugin to load.
+    private var opening: Set<UUID> = []
 
     func open(_ pluginID: UUID, host: AudioHost) {
         self.host = host
@@ -24,10 +26,20 @@ final class HostPluginWindows: NSObject, NSWindowDelegate {
             return
         }
         host.onPluginRemoved = { [weak self] in self?.close($0) }
-        guard let plugin = host.hosted(pluginID), let info = host.plugin(pluginID) else {
-            NSSound.beep()
-            return
+        guard opening.insert(pluginID).inserted else { return }
+        Task {
+            // A bypassed plugin or one of a switched-off chain isn't loaded yet.
+            let plugin = await host.load(pluginID)
+            opening.remove(pluginID)
+            guard let plugin, let info = host.plugin(pluginID) else {
+                NSSound.beep()
+                return
+            }
+            open(plugin, info: info, id: pluginID)
         }
+    }
+
+    private func open(_ plugin: any HostedPlugin, info: (chain: HostChainConfig, slot: HostPluginSlot), id pluginID: UUID) {
         let title = "\(info.slot.name) — \(info.chain.name)"
         if let bundle = plugin as? BundlePlugin {
             open(bundle, title: title, id: pluginID)
