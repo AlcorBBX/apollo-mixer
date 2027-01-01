@@ -3,20 +3,63 @@ import Observation
 
 /// Meters are kept apart from the rest of the state: they arrive ~30 times a second for every leaf,
 /// and mixing them with the knobs would redraw the whole mixer on every frame.
+///
+/// Every meter is observed on its own, so a bar is redrawn only when its own level changes visibly.
 @MainActor
-@Observable
 public final class MeterState {
-    public private(set) var levels: [String: Double] = [:]
-    public private(set) var clips: [String: Bool] = [:]
+    /// What one bar shows.
+    @MainActor
+    @Observable
+    final class Shown {
+        var level: Double
+        var clip: Bool
+        init(level: Double, clip: Bool) {
+            self.level = level
+            self.clip = clip
+        }
+    }
 
-    @ObservationIgnored private var pendingLevels: [String: Double] = [:]
-    @ObservationIgnored private var pendingClips: [String: Bool] = [:]
+    /// The bottom of the bars, dBFS. The noise of silent channels below it isn't worth redrawing.
+    public nonisolated static let floor = -77.0
+
+    private var levels: [String: Double] = [:]
+    private var clips: [String: Bool] = [:]
+    private var shown: [String: Shown] = [:]
+    private var pendingLevels: [String: Double] = [:]
+    private var pendingClips: [String: Bool] = [:]
+
+    /// Whether anyone can see the bars. While it is off they aren't updated, but `level` and `clip` stay fresh.
+    public var isVisible = true {
+        didSet {
+            guard isVisible, !oldValue else { return }
+            for (path, item) in shown { update(item, path) }
+        }
+    }
 
     public init() {}
 
-    /// `path` is the meter property path, e.g. `/devices/0/inputs/0/meters/0/MeterLevel`.
+    /// The exact last value, not observed. `path` is the meter property path, e.g. `/devices/0/inputs/0/meters/0/MeterLevel`.
     public func level(_ path: String) -> Double { levels[path] ?? -144 }
     public func clip(_ path: String) -> Bool { clips[path] ?? false }
+
+    /// For the bars: observed, in steps of 0.25 dB, not below `floor`.
+    public func shownLevel(_ path: String) -> Double { item(path).level }
+    public func shownClip(_ path: String) -> Bool { item(path).clip }
+
+    private func item(_ path: String) -> Shown {
+        if let item = shown[path] { return item }
+        let item = Shown(level: Self.rounded(level(path)), clip: clip(path))
+        shown[path] = item
+        return item
+    }
+
+    private func update(_ item: Shown, _ path: String) {
+        let level = Self.rounded(level(path)), clip = clip(path)
+        if item.level != level { item.level = level }
+        if item.clip != clip { item.clip = clip }
+    }
+
+    private static func rounded(_ level: Double) -> Double { max(floor, (level * 4).rounded() / 4) }
 
     /// Meter numbers of a node: `meterIndices(of: "/devices/0/inputs/0")` → [0] or [0, 1].
     public func meterIndices(of base: String) -> [Int] {
@@ -39,14 +82,14 @@ public final class MeterState {
 
     /// Publishes what has accumulated. Called by a ~30 Hz timer.
     func flush() {
-        if !pendingLevels.isEmpty {
-            levels.merge(pendingLevels) { _, new in new }
-            pendingLevels.removeAll(keepingCapacity: true)
+        levels.merge(pendingLevels) { _, new in new }
+        clips.merge(pendingClips) { _, new in new }
+        if isVisible {
+            for path in pendingLevels.keys { if let item = shown[path] { update(item, path) } }
+            for path in pendingClips.keys { if let item = shown[path] { update(item, path) } }
         }
-        if !pendingClips.isEmpty {
-            clips.merge(pendingClips) { _, new in new }
-            pendingClips.removeAll(keepingCapacity: true)
-        }
+        pendingLevels.removeAll(keepingCapacity: true)
+        pendingClips.removeAll(keepingCapacity: true)
     }
 }
 
@@ -307,7 +350,8 @@ public final class MixerState {
                 try? await Task.sleep(for: .milliseconds(33))
                 guard let self else { return }
                 if tick % 30 == 0 { nodes = self.metersToPoll() }
-                if tick % 2 == 0 { await self.pollMeters(nodes) }
+                // With the window hidden only the AI may ask for the levels: twice a second is enough.
+                if tick % (self.meters.isVisible ? 2 : 15) == 0 { await self.pollMeters(nodes) }
                 tick += 1
                 self.meters.flush()
             }

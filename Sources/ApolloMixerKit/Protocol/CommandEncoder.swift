@@ -49,9 +49,10 @@ public struct MixerCommand: Sendable, Equatable {
         return data
     }
 
+    /// Built once: making the set is far slower than encoding, and meter polling sends hundreds of commands a second.
+    private static let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
     static func percentEncode(_ value: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+        value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? value
     }
 }

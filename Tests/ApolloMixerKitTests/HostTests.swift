@@ -210,3 +210,15 @@ private func device(_ uid: String, _ name: String, inputs: Int = 0, outputs: Int
     mirror.process(input: input, inputValid: false, frames: frames)
     #expect(ring.sample(channel: 0, frame: Int64(frames + 5)) == 0)
 }
+
+/// Plugins that don't sound aren't loaded in advance: some take seconds to create.
+@Test func onlySoundingPluginsAreLoadedInAdvance() {
+    var chain = HostChainConfig(name: "Keys", inputs: [0], outputs: [4, 5])
+    var slot = HostPluginSlot(name: "Fake", vendor: "Test", codes: [1, 2, 3])
+    #expect(AudioHost.isNeeded(slot, in: chain))
+    slot.bypass = true
+    #expect(!AudioHost.isNeeded(slot, in: chain))
+    slot.bypass = false
+    chain.enabled = false
+    #expect(!AudioHost.isNeeded(slot, in: chain))
+}

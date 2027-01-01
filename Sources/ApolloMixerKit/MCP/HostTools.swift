@@ -97,7 +97,7 @@ public final class HostToolbox {
             MCPTool(
                 name: "get_cpu_chains",
                 title: "CPU chains",
-                description: "Chains of third-party plugins (Audio Units, VST3, CLAP) on the Mac's CPU: Apollo input (or a MIDI device for an instrument chain) → plugins → a VIRTUAL pair that arrives in the mixer as its own strip. Also the host state: enabled — the host is on, running — the device is open and sound is flowing (it opens only while there is a non-bypassed plugin; MIDI chains open only the output), buffer, load, latency, device inputs and outputs, connected MIDI sources.",
+                description: "Chains of third-party plugins (Audio Units, VST3, CLAP) on the Mac's CPU: Apollo input (or a MIDI device for an instrument chain) → plugins → a VIRTUAL pair that arrives in the mixer as its own strip. Also the host state: enabled — the host is on, running — the device is open and sound is flowing (it opens only while there is a non-bypassed plugin; MIDI chains open only the output), buffer, load, latency, device inputs and outputs, connected MIDI sources. loaded: false on a plugin of a switched-off chain or a bypassed one is normal: it loads when it is enabled, opened or its parameters are read.",
                 inputSchema: Schema.object([:]),
                 readOnly: true
             ) { [unowned self] _, client in
@@ -254,7 +254,7 @@ public final class HostToolbox {
             ) { [unowned self] args, client in
                 self.agent.noteRead(client: client)
                 let (_, slot) = try self.plugin(args)
-                let hosted = try self.hosted(slot)
+                let hosted = try await self.hosted(slot)
                 let query = args["query"]?.stringValue?.lowercased() ?? ""
                 let parameters = hosted.parameters.filter { query.isEmpty || $0.displayName.lowercased().contains(query) }
                 return .object([
@@ -279,7 +279,7 @@ public final class HostToolbox {
                     ]),
                 ], required: ["chain", "plugin"]),
                 readOnly: false
-            ) { [unowned self] args, client in try self.setPlugin(args, client: client) },
+            ) { [unowned self] args, client in try await self.setPlugin(args, client: client) },
             MCPTool(
                 name: "open_cpu_plugin_window",
                 title: "Show CPU plugin",
@@ -289,7 +289,7 @@ public final class HostToolbox {
             ) { [unowned self] args, client in
                 self.agent.noteRead(client: client)
                 let (chain, slot) = try self.plugin(args)
-                _ = try self.hosted(slot)
+                _ = try await self.hosted(slot)
                 guard let open = self.openPluginWindow else { throw ToolError("Plugin windows are unavailable.") }
                 open(slot.id)
                 return .object(["ok": .bool(true), "opened": .string("\(chain.name) · \(slot.name)")])
@@ -501,7 +501,7 @@ public final class HostToolbox {
         return .object(["ok": .bool(true), "id": .string(id.uuidString), "plugin": .string(entry.name), "format": .string(entry.format.rawValue), "loaded": .bool(host.hosted(id) != nil)])
     }
 
-    private func setPlugin(_ args: [String: JSONValue], client: String) throws -> JSONValue {
+    private func setPlugin(_ args: [String: JSONValue], client: String) async throws -> JSONValue {
         let (chain, slot) = try plugin(args)
         var labels: [String] = []
         var apply: [() -> Void] = []
@@ -510,7 +510,7 @@ public final class HostToolbox {
             apply.append { self.host.setBypass(slot.id, bypass) }
         }
         if case .object(let requested)? = args["parameters"], !requested.isEmpty {
-            let all = try hosted(slot).parameters
+            let all = try await hosted(slot).parameters
             for (key, raw) in requested.sorted(by: { $0.key < $1.key }) {
                 guard let parameter = Self.findParameter(key, in: all) else {
                     throw ToolError("\(slot.name) has no parameter “\(key)”. See get_cpu_plugin.")
@@ -573,8 +573,8 @@ public final class HostToolbox {
         throw ToolError("Chain \(chain.name) has no “\(text)”. Plugins: " + chain.plugins.map(\.name).joined(separator: ", "))
     }
 
-    private func hosted(_ slot: HostPluginSlot) throws -> any HostedPlugin {
-        guard let plugin = host.hosted(slot.id) else {
+    private func hosted(_ slot: HostPluginSlot) async throws -> any HostedPlugin {
+        guard let plugin = await host.load(slot.id) else {
             throw ToolError(host.pluginErrors[slot.id].map { "\(slot.name) is not loaded: \($0)" } ?? "\(slot.name) is not loaded: the host is off.")
         }
         return plugin
