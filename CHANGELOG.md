@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/AlcorBBX/apollo-mixer/compare/v0.4.0...v0.5.0) (2027-01-01)
+
+
+### Features
+
+* **host:** Load CPU plugins only when they are needed ([252d7d4](https://github.com/AlcorBBX/apollo-mixer/commit/252d7d4eba2bfeff54ce011777150fad8b24cab5))
+
 ## [0.4.0](https://github.com/AlcorBBX/apollo-mixer/compare/v0.3.0...v0.4.0) (2026-12-26)
 
 
